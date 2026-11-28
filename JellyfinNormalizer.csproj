@@ -9,4 +9,7 @@
   <ItemGroup>
     <Compile Remove="installer/**" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="LanguageDetection" Version="1.2.0" />
+  </ItemGroup>
 </Project>

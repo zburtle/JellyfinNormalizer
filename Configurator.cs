@@ -73,12 +73,18 @@ public static class Configurator
             break;
         }
 
+        // 3b. Untagged tracks
+        Console.WriteLine();
+        Console.WriteLine("Many files have tracks with no language tag (\"und\" = undetermined).");
+        cfg.IgnoreUndefined = AskYesNo("Ignore untagged (und) tracks when scanning, so they are not reported?", cfg.IgnoreUndefined);
+
         // 4. Subtitles
         cfg.Subtitles = AskYesNo("When fixing, also move an existing default subtitle to a wanted language?", cfg.Subtitles);
 
         // 4b. Track removal (destructive)
         Console.WriteLine();
         Console.WriteLine("Track removal rewrites files with ffmpeg (no re-encoding). Tracks with an unknown language are always kept.");
+        cfg.RemoveCommentary = AskYesNo("Remove commentary tracks (audio and subtitles, in any language)?", cfg.RemoveCommentary);
         cfg.RemoveAudio = AskYesNo("Remove audio tracks that are not in a wanted language?", cfg.RemoveAudio);
         cfg.RemoveSubtitles = AskYesNo("Remove subtitle tracks that are not in a wanted language?", cfg.RemoveSubtitles);
         if (!cfg.RemoveSubtitles)
@@ -122,7 +128,8 @@ public static class Configurator
         Console.WriteLine("ffmpeg is downloaded automatically if missing; leave blank to use PATH/auto-download.");
         cfg.FFmpeg = Ask("ffmpeg path (optional)", cfg.FFmpeg);
         cfg.MkvPropEdit = Ask("mkvpropedit path (optional, faster for MKV)", cfg.MkvPropEdit);
-        cfg.Report = Ask("Scan report file", cfg.Report == "" ? "report.json" : cfg.Report);
+        Console.WriteLine($"Scan reports are saved automatically to {ScanReport.ReportsDir}.");
+        cfg.Report = Ask("Custom report file (optional, blank = automatic)", cfg.Report == "report.json" ? "" : cfg.Report);
 
         cfg.Save();
         Console.WriteLine();

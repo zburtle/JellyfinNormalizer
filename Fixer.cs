@@ -8,6 +8,8 @@ public class FixOptions
     public bool Apply { get; set; }
     public bool Subtitles { get; set; }
     public bool Backup { get; set; }
+    /// <summary>Remove commentary audio and subtitle tracks (any language).</summary>
+    public bool RemoveCommentary { get; set; }
     /// <summary>Remove embedded audio tracks that are not in a selected language.</summary>
     public bool RemoveAudio { get; set; }
     /// <summary>Remove embedded subtitle tracks that are not in a selected language.</summary>
@@ -40,7 +42,12 @@ public static class Fixer
         {
             if (!item.AudioMatch)
             {
-                Console.WriteLine($"SKIP  {item.Name}: no audio track in selected language");
+                var audioStreams = item.Streams.Where(s => s.Type == "Audio").ToList();
+                var onlyUnd = report.IgnoreUndefined && audioStreams.Count > 0 &&
+                              audioStreams.All(s => Languages.Normalize(s.Language) == "und");
+                Console.WriteLine(onlyUnd
+                    ? $"SKIP  {item.Name}: only untagged (und) audio, ignored"
+                    : $"SKIP  {item.Name}: no audio track in selected language");
                 skipped++;
                 continue;
             }
@@ -49,12 +56,18 @@ public static class Fixer
             var subs = item.Streams.Where(s => s.Type == "Subtitle" && !s.IsExternal).OrderBy(s => s.Index).ToList();
 
             // What survives removal.
-            var keepAudio = opt.RemoveAudio ? audio.Where(Selected).ToList() : audio;
+            var keepAudio = audio;
             var keepSubs = subs;
-            if (opt.RemoveSubtitles) keepSubs = subs.Where(Selected).ToList();
+            if (opt.RemoveCommentary)
+            {
+                keepAudio = keepAudio.Where(a => !Tracks.IsCommentary(a)).ToList();
+                keepSubs = keepSubs.Where(s => !Tracks.IsCommentary(s)).ToList();
+            }
+            if (opt.RemoveAudio) keepAudio = keepAudio.Where(Selected).ToList();
+            if (opt.RemoveSubtitles) keepSubs = keepSubs.Where(Selected).ToList();
             if (opt.RemoveSubsIfNoneSelected && !item.SubtitleMatch) keepSubs = new();
 
-            if (keepAudio.Count > 0 && !keepAudio.Any(a => Languages.Matches(a.Language, langs)))
+            if (keepAudio.Count > 0 && !keepAudio.Any(a => !Tracks.IsCommentary(a) && Languages.Matches(a.Language, langs)))
             {
                 Console.WriteLine($"SKIP  {item.Name}: removal would leave no selected-language audio");
                 skipped++;
@@ -72,7 +85,7 @@ public static class Fixer
             StreamInfo? audioTarget = null;
             var preferred = Scanner.PickPreferredAudio(keepAudio, langs);
             var defaults = keepAudio.Where(a => a.IsDefault).ToList();
-            if (preferred != null && !(defaults.Count == 1 &&
+            if (preferred != null && !(defaults.Count == 1 && !Tracks.IsCommentary(defaults[0]) &&
                 Languages.Normalize(defaults[0].Language) == Languages.Normalize(preferred.Language)))
             {
                 audioTarget = preferred;
@@ -123,7 +136,7 @@ public static class Fixer
     }
 
     private static string Describe(IEnumerable<StreamInfo> streams) =>
-        string.Join(", ", streams.Select(s => Languages.Normalize(s.Language)));
+        string.Join(", ", streams.Select(s => Languages.Normalize(s.Language) + (Tracks.IsCommentary(s) ? " (commentary)" : "")));
 
     private static async Task<bool> EditMkvAsync(string path, List<StreamInfo> audio, List<StreamInfo> subs,
         StreamInfo? audioTarget, StreamInfo? subTarget, FixOptions opt)
@@ -244,10 +257,10 @@ public static class Fixer
         return true;
     }
 
-    private sealed record Probe(List<string> Audio, List<string> Subs);
+    internal sealed record Probe(List<string> Audio, List<string> Subs);
 
     /// <summary>Lists a file's audio/subtitle languages (in file order) by parsing `ffmpeg -i` output.</summary>
-    private static async Task<Probe?> ProbeAsync(string ffmpeg, string path)
+    internal static async Task<Probe?> ProbeAsync(string ffmpeg, string path)
     {
         var (_, output) = await RunToolAsync(ffmpeg, new[] { "-hide_banner", "-i", path });
         var audio = new List<string>();
@@ -265,9 +278,9 @@ public static class Fixer
         return found ? new Probe(audio, subs) : null;
     }
 
-    private static void TryDelete(string p) { try { File.Delete(p); } catch { } }
+    internal static void TryDelete(string p) { try { File.Delete(p); } catch { } }
 
-    private static string? MapPath(string? path, List<(string From, string To)> maps)
+    internal static string? MapPath(string? path, List<(string From, string To)> maps)
     {
         if (path == null) return null;
         foreach (var (from, to) in maps)
@@ -276,7 +289,7 @@ public static class Fixer
         return path;
     }
 
-    private static async Task<(int, string)> RunToolAsync(string exe, IEnumerable<string> args)
+    internal static async Task<(int, string)> RunToolAsync(string exe, IEnumerable<string> args)
     {
         var psi = new ProcessStartInfo(exe)
         {

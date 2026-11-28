@@ -1,0 +1,180 @@
+using System.Text.RegularExpressions;
+using LanguageDetection;
+
+namespace JellyfinNormalizer;
+
+/// <summary>
+/// Works out the language of tracks tagged "und" and (with --apply) writes the tag into the file.
+/// Methods: (1) the track title, e.g. "English 5.1"; (2) for embedded text subtitles, the subtitle
+/// text itself run through a language detector. Audio without a telling title is left alone
+/// (identifying speech needs a different tool).
+/// </summary>
+public static class Identifier
+{
+    private const double MinConfidence = 0.90;
+    private const int MinTextChars = 200;
+
+    private sealed record Finding(ItemResult Item, StreamInfo Stream, string Type, int Ordinal, string Language, string How);
+
+    public static async Task<int> RunAsync(ScanReport report, JellyfinClient jf, FixOptions opt)
+    {
+        var detector = new LanguageDetector { RandomSeed = 1 };
+        detector.AddAllLanguages();
+
+        int files = 0, tagged = 0, unresolvedAudio = 0, unresolvedSubs = 0, failed = 0, written = 0;
+        bool? haveMkvProp = null;
+
+        foreach (var item in report.Items)
+        {
+            var audio = item.Streams.Where(s => s.Type == "Audio" && !s.IsExternal).OrderBy(s => s.Index).ToList();
+            var subs = item.Streams.Where(s => s.Type == "Subtitle" && !s.IsExternal).OrderBy(s => s.Index).ToList();
+            bool Und(StreamInfo s) => Languages.Normalize(s.Language) == "und";
+            if (!audio.Any(Und) && !subs.Any(Und)) continue;
+
+            var path = Fixer.MapPath(item.Path, opt.PathMaps);
+            var findings = new List<Finding>();
+
+            for (var i = 0; i < audio.Count; i++)
+            {
+                if (!Und(audio[i])) continue;
+                var hint = FromTitle(audio[i]);
+                if (hint != null) findings.Add(new Finding(item, audio[i], "audio", i, hint, $"title \"{audio[i].Title ?? audio[i].DisplayTitle}\""));
+                else unresolvedAudio++;
+            }
+
+            var missingFile = false;
+            for (var i = 0; i < subs.Count; i++)
+            {
+                if (!Und(subs[i])) continue;
+                var hint = FromTitle(subs[i]);
+                if (hint != null) { findings.Add(new Finding(item, subs[i], "subtitle", i, hint, $"title \"{subs[i].Title ?? subs[i].DisplayTitle}\"")); continue; }
+
+                if (path == null || !File.Exists(path)) { missingFile = true; break; }
+                var text = await ReadSubtitleTextAsync(opt.FFmpeg, path, i);
+                if (text == null || text.Length < MinTextChars) { unresolvedSubs++; continue; } // image-based or too short
+                var best = detector.DetectAll(text).OrderByDescending(d => d.Probability).FirstOrDefault();
+                var code = best == null ? "" : Languages.Normalize(best.Language);
+                if (best != null && best.Probability >= MinConfidence && Languages.IsThreeLetterCode(code))
+                    findings.Add(new Finding(item, subs[i], "subtitle", i, code, $"subtitle text, {best.Probability:P0} sure"));
+                else unresolvedSubs++;
+            }
+
+            if (missingFile)
+            {
+                Console.WriteLine($"FAIL  {item.Name}: file not found at {path ?? item.Path} (use --path-map?)");
+                failed++;
+                continue;
+            }
+            if (findings.Count == 0) continue;
+            files++;
+            tagged += findings.Count;
+            foreach (var f in findings)
+                Console.WriteLine($"{(opt.Apply ? "TAG  " : "WOULD")} {item.Name}: {f.Type} #{f.Ordinal + 1} und -> {f.Language}  ({f.How})");
+
+            if (!opt.Apply) continue;
+            if (path == null || !File.Exists(path)) { Console.WriteLine($"FAIL  {item.Name}: file not found at {path ?? item.Path}"); failed++; continue; }
+
+            var isMkv = path.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase);
+            haveMkvProp ??= isMkv ? await Tools.RunsAsync(opt.MkvPropEdit, "--version") : false;
+            var ok = await WriteTagsAsync(path, audio, subs, findings, isMkv && haveMkvProp == true, opt);
+            if (!ok) { failed++; continue; }
+            try { await jf.RefreshItemAsync(item.Id); }
+            catch (Exception ex) { Console.WriteLine($"WARN  {item.Name}: tagged, but Jellyfin refresh failed: {ex.Message}"); }
+            written++;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"{(opt.Apply ? "Tagged" : "Would tag")} {tagged} track(s) in {files} file(s). " +
+                          $"Could not identify: {unresolvedAudio} audio (needs speech detection), {unresolvedSubs} subtitle (image-based or unclear). Failed: {failed}.");
+        if (!opt.Apply && tagged > 0) Console.WriteLine("Dry run only. Re-run with --apply to write the tags.");
+        if (opt.Apply && written > 0) Console.WriteLine("Run 'scan' again to refresh the report.");
+        return failed > 0 ? 1 : 0;
+    }
+
+    /// <summary>A language named in the title, only if exactly one is named.</summary>
+    private static string? FromTitle(StreamInfo s)
+    {
+        var langs = Languages.FindInText(s.Title);
+        if (langs.Count == 0) langs = Languages.FindInText(s.DisplayTitle);
+        return langs.Count == 1 ? langs.First() : null;
+    }
+
+    private static async Task<string?> ReadSubtitleTextAsync(string ffmpeg, string path, int subOrdinal)
+    {
+        var (code, output) = await Fixer.RunToolAsync(ffmpeg,
+            new[] { "-v", "error", "-nostdin", "-i", path, "-map", $"0:s:{subOrdinal}", "-f", "srt", "-" });
+        if (code != 0) return null; // e.g. bitmap subtitles (PGS/VobSub) cannot be converted to text
+        var sb = new System.Text.StringBuilder();
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.Contains("-->") || line.All(char.IsDigit)) continue;
+            line = Regex.Replace(line, @"<[^>]+>|\{[^}]*\}", "");
+            line = line.Replace("♪", "").Trim();
+            if (line.Length > 0) sb.Append(line).Append(' ');
+            if (sb.Length > 20000) break;
+        }
+        return sb.ToString();
+    }
+
+    private static async Task<bool> WriteTagsAsync(string path, List<StreamInfo> audio, List<StreamInfo> subs,
+        List<Finding> findings, bool useMkvProp, FixOptions opt)
+    {
+        // Confirm the file still has the tracks the scan saw, so a track number never points at the wrong stream.
+        var actual = await Fixer.ProbeAsync(opt.FFmpeg, path);
+        if (actual == null || !actual.Audio.SequenceEqual(audio.Select(a => Languages.Normalize(a.Language)))
+                          || !actual.Subs.SequenceEqual(subs.Select(s => Languages.Normalize(s.Language))))
+        {
+            Console.WriteLine($"FAIL  {path}: tracks in the file do not match the scan (changed since?). Re-run scan. Nothing was modified.");
+            return false;
+        }
+
+        if (useMkvProp)
+        {
+            var args = new List<string> { path };
+            foreach (var f in findings)
+                args.AddRange(new[] { "--edit", $"track:{(f.Type == "audio" ? "a" : "s")}{f.Ordinal + 1}", "--set", $"language={f.Language}" });
+            var (code, output) = await Fixer.RunToolAsync(opt.MkvPropEdit, args);
+            if (code > 1) { Console.WriteLine($"FAIL  {path}: mkvpropedit exit {code}: {output.Trim()}"); return false; }
+            return true;
+        }
+
+        var tmp = Path.Combine(Path.GetDirectoryName(path)!,
+            Path.GetFileNameWithoutExtension(path) + ".jfnorm-tmp" + Path.GetExtension(path));
+        var ffArgs = new List<string> { "-nostdin", "-y", "-v", "error", "-i", path, "-ignore_unknown",
+                                        "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy" };
+        foreach (var f in findings)
+            ffArgs.AddRange(new[] { $"-metadata:s:{(f.Type == "audio" ? "a" : "s")}:{f.Ordinal}", $"language={f.Language}" });
+        ffArgs.Add(tmp);
+
+        var (rc, rout) = await Fixer.RunToolAsync(opt.FFmpeg, ffArgs);
+        if (rc != 0 || !File.Exists(tmp) || new FileInfo(tmp).Length == 0)
+        {
+            Console.WriteLine($"FAIL  {path}: ffmpeg exit {rc}: {rout.Trim()}");
+            Fixer.TryDelete(tmp);
+            return false;
+        }
+
+        var expectAudio = audio.Select((a, i) => findings.FirstOrDefault(f => f.Type == "audio" && f.Ordinal == i)?.Language ?? Languages.Normalize(a.Language)).ToList();
+        var expectSubs = subs.Select((s, i) => findings.FirstOrDefault(f => f.Type == "subtitle" && f.Ordinal == i)?.Language ?? Languages.Normalize(s.Language)).ToList();
+        var result = await Fixer.ProbeAsync(opt.FFmpeg, tmp);
+        if (result == null || !result.Audio.SequenceEqual(expectAudio) || !result.Subs.SequenceEqual(expectSubs))
+        {
+            Console.WriteLine($"FAIL  {path}: rewritten file has unexpected tracks; original left untouched.");
+            Fixer.TryDelete(tmp);
+            return false;
+        }
+
+        try
+        {
+            if (opt.Backup) { File.Move(path, path + ".orig", overwrite: true); File.Move(tmp, path); }
+            else File.Move(tmp, path, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"FAIL  {path}: could not replace file: {ex.Message} (new file left at {tmp})");
+            return false;
+        }
+        return true;
+    }
+}

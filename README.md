@@ -5,7 +5,8 @@ languages and can fix the primary track and remove unwanted tracks.
 
 ```
 jfnorm configure      # interactive setup (URL, API key, languages, libraries, options)
-jfnorm scan           # check every item and write report.json
+jfnorm scan           # check every item; the report is saved automatically
+jfnorm identify       # find the language of untagged (und) tracks; --apply writes the tags
 jfnorm fix            # dry run of the changes
 jfnorm fix --apply    # modify files (ffmpeg is downloaded automatically if missing)
 jfnorm languages      # known language codes and their alternative tags

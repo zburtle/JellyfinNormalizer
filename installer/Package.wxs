@@ -3,27 +3,30 @@
            Manufacturer="JellyfinNormalizer"
            Version="$(Version)"
            UpgradeCode="9a2eb1e6-6ef2-4e7f-86e3-d8dc79c5a849"
-           Scope="perMachine">
+           Scope="perUser">
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of JellyfinNormalizer is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="JellyfinNormalizer">
-        <Component Id="MainExecutable" Bitness="always64">
-          <File Id="jfnorm_exe" Source="$(PublishDir)jfnorm.exe" KeyPath="yes" />
-        </Component>
-        <!-- Puts jfnorm on the system PATH so `jfnorm scan ...` works from any terminal. -->
-        <Component Id="PathEntry" Bitness="always64" Guid="b6d3a9c2-5f1e-4d7a-9c48-2e8f0a1b7c35">
-          <CreateFolder />
-          <Environment Id="AddToPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
-        </Component>
+    <!-- Per-user install (no elevation) so the auto-updater can install silently without a UAC prompt. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="JellyfinNormalizer">
+          <Component Id="MainExecutable" Guid="3c1f8d52-7a40-4b9e-8e6d-1d2a5f0c9b17">
+            <File Id="jfnorm_exe" Source="$(PublishDir)jfnorm.exe" />
+            <!-- Per-user components need a registry key path. -->
+            <RegistryValue Root="HKCU" Key="Software\JellyfinNormalizer" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+            <RemoveFolder Id="RemoveProgramsFolder" Directory="UserProgramsDir" On="uninstall" />
+            <!-- Puts jfnorm on the user PATH so `jfnorm scan ...` works from any terminal. -->
+            <Environment Id="AddToPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
+          </Component>
+        </Directory>
       </Directory>
     </StandardDirectory>
 
     <Feature Id="Main" Title="JellyfinNormalizer" Level="1">
       <ComponentRef Id="MainExecutable" />
-      <ComponentRef Id="PathEntry" />
     </Feature>
   </Package>
 </Wix>

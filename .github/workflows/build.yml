@@ -51,12 +51,15 @@ jobs:
           $msi = Get-ChildItem installer -Recurse -Filter *.msi | Select-Object -First 1
           if (-not $msi) { throw "No MSI produced" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $msi.FullName "dist/JellyfinNormalizer-${{ steps.ver.outputs.version }}-x64.msi"
+          $dest = "dist/JellyfinNormalizer-${{ steps.ver.outputs.version }}-x64.msi"
+          Copy-Item $msi.FullName $dest
+          # The in-app updater downloads this checksum together with the MSI and verifies it.
+          (Get-FileHash $dest -Algorithm SHA256).Hash | Set-Content -NoNewline "$dest.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
           name: JellyfinNormalizer-msi
-          path: dist/*.msi
+          path: dist/*
           if-no-files-found: error
 
       - name: Attach MSI to GitHub release (tags only)
@@ -64,4 +67,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$env:GITHUB_REF_NAME" dist/*.msi --title "$env:GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem dist/* | ForEach-Object FullName) --title "$env:GITHUB_REF_NAME" --generate-notes

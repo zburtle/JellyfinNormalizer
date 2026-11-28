@@ -8,9 +8,10 @@ Usage:
   jfnorm languages                 List known language codes and their alternative tags
   jfnorm configure                 Interactive setup; saves settings for later runs
   jfnorm libraries [--url URL] [--key KEY]
-  jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--report report.json]
-  jfnorm fix   [--report report.json] [--apply] [--subtitles]
-               [--remove-audio] [--remove-subs | --remove-subs-if-none]
+  jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
+  jfnorm identify [--apply] [--backup]   Find the language of untagged (und) tracks
+  jfnorm fix   [--report FILE] [--apply] [--subtitles]
+               [--remove-audio] [--remove-commentary] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
                [--ffmpeg PATH] [--mkvpropedit PATH]
 
@@ -24,9 +25,22 @@ scan:
   --lang CODE      Wanted language as a three-letter code (eng, jpn...). Repeat or comma-separate;
                    order is priority for choosing the primary track.
   --library NAME   Library to scan. Repeat for several. Default: all libraries.
-  --report FILE    Where to write the results (default report.json).
+  --ignore-und     Ignore tracks with no language tag ("und") entirely: they are not counted
+                   as matches and never reported as problems. A file with only untagged
+                   audio is not flagged.
+  --report FILE    Save the report here instead. By default every scan is saved automatically
+                   under %LOCALAPPDATA%\JellyfinNormalizer
+eports (timestamped copy + latest.json).
   Passes when an item has an audio track in a wanted language and, if it has any
   subtitles, at least one in a wanted language.
+
+identify:
+  Reads the scan report and works out the language of tracks tagged "und": from the track
+  title ("English 5.1"), or, for embedded text subtitles, by detecting the language of the
+  subtitle text (needs 90%+ confidence). Untagged audio without a telling title is not
+  identified. Dry run unless --apply is given; --apply writes the language into the file
+  (MKV in place with mkvpropedit, anything else with an ffmpeg stream-copy remux).
+  Run 'scan' again afterwards.
 
 fix:
   Reads the scan report. For each item that has a wanted-language audio track, makes
@@ -38,6 +52,9 @@ fix:
                    to the per-user tools folder. mkvpropedit is optional and used if present.
   --backup         Keep the original as FILE.orig after an ffmpeg remux (needs free space).
   --remove-audio   Remove audio tracks not in a wanted language (never the last wanted one).
+  --remove-commentary
+                   Remove commentary tracks (audio and subtitles) in any language, recognized by
+                   track title ("Director's Commentary", etc.). Never removes the last real audio track.
   --remove-subs    Remove subtitle tracks not in a wanted language.
   --remove-subs-if-none
                    Remove ALL subtitles from a file when none are in a wanted language.
@@ -49,9 +66,16 @@ fix:
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
+// Helper mode used by the auto-updater (see Updater.cs).
+if (args.Length == 3 && args[0] == "--finish-update") return await Updater.FinishAsync(args);
+
+// Always update automatically and silently; the new version takes effect on the next launch.
+await Updater.CheckAsync();
+
 try
 {
     if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(Usage); return 0; }
+    if (args[0] is "--version" or "version") { Console.WriteLine(Updater.CurrentVersion()); return 0; }
 
     var cmd = args[0].ToLowerInvariant();
     var opts = ParseArgs(args.Skip(1).ToArray());
@@ -86,7 +110,10 @@ try
         Console.WriteLine();
     }
 
-    var reportPath = One("report", null, Or(cfg.Report, "report.json"));
+    // Reports are saved automatically; --report (or a configured custom file) overrides the location.
+    var customReport = One("report", null, cfg.Report);
+    if (customReport == "report.json" && !opts.ContainsKey("report")) customReport = ""; // old default
+    var reportPath = customReport != "" ? customReport : ScanReport.LatestPath;
     var json = new JsonSerializerOptions { WriteIndented = true };
 
     var url = One("url", "JELLYFIN_URL", cfg.Url);
@@ -118,31 +145,41 @@ try
                 Console.Error.WriteLine($"Library not found: {w}");
             if (libs.Count == 0) { Console.Error.WriteLine("No libraries to scan."); return 2; }
 
-            var report = new ScanReport { Languages = langs };
+            var ignoreUnd = opts.ContainsKey("ignore-und") || cfg.IgnoreUndefined;
+            var report = new ScanReport { Languages = langs, IgnoreUndefined = ignoreUnd };
             foreach (var lib in libs)
             {
                 Console.WriteLine($"Scanning {lib.Name}...");
                 await foreach (var item in jf.GetItemsAsync(lib))
                 {
-                    var r = Scanner.Evaluate(item, lib.Name, langs);
+                    var r = Scanner.Evaluate(item, lib.Name, langs, ignoreUnd);
                     report.Items.Add(r);
                     if (!r.Passed) Console.WriteLine($"  FAIL {r.Name}: {string.Join("; ", r.Problems)}");
                 }
             }
 
-            await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(report, json));
+            var reportJson = JsonSerializer.Serialize(report, json);
+            string? archived = null;
+            if (customReport != "")
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
+                await File.WriteAllTextAsync(reportPath, reportJson);
+            }
+            else archived = report.SaveAutomatic(reportJson);
             var failed = report.Items.Count(i => !i.Passed);
             var fixable = report.Items.Count(i => i.AudioMatch && !i.DefaultAudioOk);
             Console.WriteLine();
             Console.WriteLine($"Scanned {report.Items.Count} items: {report.Items.Count - failed} passed, {failed} failed.");
             Console.WriteLine($"{fixable} item(s) have a wanted audio track that is not the default (fixable with 'fix').");
-            Console.WriteLine($"Report: {Path.GetFullPath(reportPath)}");
+            Console.WriteLine($"Report saved: {Path.GetFullPath(archived ?? reportPath)}");
+            if (archived != null) Console.WriteLine($"'fix' will use it automatically (latest: {reportPath}).");
             return 0;
         }
 
         case "fix":
+        case "identify":
         {
-            if (!File.Exists(reportPath)) { Console.Error.WriteLine($"Report not found: {reportPath}. Run 'scan' first."); return 2; }
+            if (!File.Exists(reportPath)) { Console.Error.WriteLine($"Report not found: {reportPath}. Run 'scan' first (it saves a report automatically)."); return 2; }
             var report = JsonSerializer.Deserialize<ScanReport>(await File.ReadAllTextAsync(reportPath))!;
             var fo = new FixOptions
             {
@@ -152,6 +189,7 @@ try
                 FFmpeg = One("ffmpeg", null, Or(cfg.FFmpeg, "ffmpeg")),
                 Backup = opts.ContainsKey("backup") || cfg.Backup,
                 RemoveAudio = opts.ContainsKey("remove-audio") || cfg.RemoveAudio,
+                RemoveCommentary = opts.ContainsKey("remove-commentary") || cfg.RemoveCommentary,
                 RemoveSubtitles = opts.ContainsKey("remove-subs") || cfg.RemoveSubtitles,
                 RemoveSubsIfNoneSelected = opts.ContainsKey("remove-subs-if-none") || cfg.RemoveSubsIfNoneSelected,
             };
@@ -161,14 +199,14 @@ try
                 if (eq <= 0) { Console.Error.WriteLine($"Bad --path-map '{m}', expected FROM=TO"); return 2; }
                 fo.PathMaps.Add((m[..eq], m[(eq + 1)..]));
             }
-            if (fo.Apply)
+            if (fo.Apply || cmd == "identify")
             {
                 // Make sure ffmpeg exists before touching anything; downloads it on first run.
                 var ff = await Tools.EnsureFFmpegAsync(fo.FFmpeg);
                 if (ff != null) fo.FFmpeg = ff;
                 else Console.Error.WriteLine("Continuing without ffmpeg: only MKV files with mkvpropedit can be fixed.");
             }
-            return await Fixer.RunAsync(report, jf, fo);
+            return cmd == "identify" ? await Identifier.RunAsync(report, jf, fo) : await Fixer.RunAsync(report, jf, fo);
         }
 
         default:

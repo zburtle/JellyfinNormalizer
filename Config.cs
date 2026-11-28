@@ -13,12 +13,15 @@ public class AppConfig
     public List<string> PathMaps { get; set; } = new();
     public bool Subtitles { get; set; }
     public bool Backup { get; set; }
+    public bool IgnoreUndefined { get; set; }
     public bool RemoveAudio { get; set; }
+    public bool RemoveCommentary { get; set; }
     public bool RemoveSubtitles { get; set; }
     public bool RemoveSubsIfNoneSelected { get; set; }
     public string FFmpeg { get; set; } = "";
     public string MkvPropEdit { get; set; } = "";
-    public string Report { get; set; } = "report.json";
+    /// <summary>Custom report file. Empty = automatic (saved under the app data reports folder).</summary>
+    public string Report { get; set; } = "";
 
     public static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JellyfinNormalizer", "config.json");

@@ -104,6 +104,28 @@ public static class Languages
         return wanted.Any(w => Normalize(w) == n);
     }
 
+    // Words that are real languages' names/codes but too likely to be something else in a track title.
+    private static readonly HashSet<string> TitleStoplist = new(StringComparer.OrdinalIgnoreCase)
+        { "latin", "cat", "est", "tam", "ben", "lat", "ind", "fil", "tel", "dan", "nor", "fin", "pol", "lit", "per" };
+
+    /// <summary>
+    /// Canonical codes of languages named in free text such as a track title ("English 5.1", "Français").
+    /// Conservative: only full names and canonical three-letter codes count, never short ambiguous tags.
+    /// </summary>
+    public static HashSet<string> FindInText(string? text)
+    {
+        var found = new HashSet<string>();
+        if (string.IsNullOrWhiteSpace(text)) return found;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, @"\p{L}+"))
+        {
+            var w = m.Value;
+            if (TitleStoplist.Contains(w) || !Map.TryGetValue(w, out var canon)) continue;
+            if (w.Length >= 4 || (w.Length == 3 && w.Equals(canon, StringComparison.OrdinalIgnoreCase)))
+                found.Add(canon);
+        }
+        return found;
+    }
+
     /// <summary>True if the identifier is one the table knows.</summary>
     public static bool IsKnown(string code) => Map.ContainsKey(code.Trim());
 
