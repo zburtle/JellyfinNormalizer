@@ -1,0 +1,67 @@
+name: Build MSI
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  msi:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # only used to attach the MSI to a release on tag pushes
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Work out version
+        id: ver
+        shell: pwsh
+        run: |
+          # Tag v1.2.3 -> 1.2.3. Anything else -> 0.0.<run number> (MSI versions must be numeric).
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF_NAME.TrimStart('v')
+            if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag '$env:GITHUB_REF_NAME' must look like v1.2.3" }
+          } else {
+            $v = "0.0.$env:GITHUB_RUN_NUMBER"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
+      - name: Publish app (self-contained, single file)
+        run: >
+          dotnet publish JellyfinNormalizer.csproj -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:Version=${{ steps.ver.outputs.version }}
+          -o publish
+
+      - name: Build MSI
+        run: >
+          dotnet build installer/JellyfinNormalizer.wixproj -c Release
+          -p:Version=${{ steps.ver.outputs.version }}
+          -p:PublishDir=${{ github.workspace }}\publish\
+
+      - name: Collect MSI
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem installer -Recurse -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "No MSI produced" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $msi.FullName "dist/JellyfinNormalizer-${{ steps.ver.outputs.version }}-x64.msi"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JellyfinNormalizer-msi
+          path: dist/*.msi
+          if-no-files-found: error
+
+      - name: Attach MSI to GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" dist/*.msi --title "$env:GITHUB_REF_NAME" --generate-notes

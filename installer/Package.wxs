@@ -1,0 +1,29 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="JellyfinNormalizer"
+           Manufacturer="JellyfinNormalizer"
+           Version="$(Version)"
+           UpgradeCode="9a2eb1e6-6ef2-4e7f-86e3-d8dc79c5a849"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of JellyfinNormalizer is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="JellyfinNormalizer">
+        <Component Id="MainExecutable" Bitness="always64">
+          <File Id="jfnorm_exe" Source="$(PublishDir)jfnorm.exe" KeyPath="yes" />
+        </Component>
+        <!-- Puts jfnorm on the system PATH so `jfnorm scan ...` works from any terminal. -->
+        <Component Id="PathEntry" Bitness="always64" Guid="b6d3a9c2-5f1e-4d7a-9c48-2e8f0a1b7c35">
+          <CreateFolder />
+          <Environment Id="AddToPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="JellyfinNormalizer" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="PathEntry" />
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,5 @@
+bin/
+obj/
+report.json
+publish/
+dist/
