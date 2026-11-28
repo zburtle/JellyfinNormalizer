@@ -5,7 +5,7 @@ namespace JellyfinNormalizer;
 
 public record Library(string Name, string Id, string? CollectionType);
 
-public record StreamInfo(int Index, string Type, string? Language, bool IsDefault, bool IsExternal, string? Title, string? DisplayTitle = null);
+public record StreamInfo(int Index, string Type, string? Language, bool IsDefault, bool IsExternal, string? Title, string? DisplayTitle = null, bool IsHearingImpaired = false);
 
 public record MediaItem(string Id, string Name, string? Path, List<StreamInfo> Streams);
 
@@ -57,7 +57,8 @@ public sealed class JellyfinClient : IDisposable
                             s.TryGetProperty("IsDefault", out var d) && d.GetBoolean(),
                             s.TryGetProperty("IsExternal", out var x) && x.GetBoolean(),
                             s.TryGetProperty("Title", out var ti) ? ti.GetString() : null,
-                            s.TryGetProperty("DisplayTitle", out var dt) ? dt.GetString() : null));
+                            s.TryGetProperty("DisplayTitle", out var dt) ? dt.GetString() : null,
+                            s.TryGetProperty("IsHearingImpaired", out var hi) && hi.ValueKind == JsonValueKind.True));
                     }
                 }
 

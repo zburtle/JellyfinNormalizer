@@ -84,6 +84,7 @@ public static class Configurator
         // 4b. Track removal (destructive)
         Console.WriteLine();
         Console.WriteLine("Track removal rewrites files with ffmpeg (no re-encoding). Tracks with an unknown language are always kept.");
+        cfg.RemoveHearingImpaired = AskYesNo("Remove hearing-impaired (SDH/CC) subtitles? (kept if it is the only subtitle in a wanted language)", cfg.RemoveHearingImpaired);
         cfg.RemoveCommentary = AskYesNo("Remove commentary tracks (audio and subtitles, in any language)?", cfg.RemoveCommentary);
         cfg.RemoveAudio = AskYesNo("Remove audio tracks that are not in a wanted language?", cfg.RemoveAudio);
         cfg.RemoveSubtitles = AskYesNo("Remove subtitle tracks that are not in a wanted language?", cfg.RemoveSubtitles);

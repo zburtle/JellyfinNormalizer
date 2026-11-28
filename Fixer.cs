@@ -10,6 +10,8 @@ public class FixOptions
     public bool Backup { get; set; }
     /// <summary>Remove commentary audio and subtitle tracks (any language).</summary>
     public bool RemoveCommentary { get; set; }
+    /// <summary>Remove hearing-impaired (SDH/CC) subtitles, unless one is the only subtitle in a selected language.</summary>
+    public bool RemoveHearingImpaired { get; set; }
     /// <summary>Remove embedded audio tracks that are not in a selected language.</summary>
     public bool RemoveAudio { get; set; }
     /// <summary>Remove embedded subtitle tracks that are not in a selected language.</summary>
@@ -62,6 +64,23 @@ public static class Fixer
             {
                 keepAudio = keepAudio.Where(a => !Tracks.IsCommentary(a)).ToList();
                 keepSubs = keepSubs.Where(s => !Tracks.IsCommentary(s)).ToList();
+            }
+            if (opt.RemoveHearingImpaired)
+            {
+                var allSubs = item.Streams.Where(s => s.Type == "Subtitle").ToList(); // includes external files
+                keepSubs = keepSubs.Where(h =>
+                {
+                    if (!Tracks.IsHearingImpaired(h)) return true;
+                    // Keep it if removing would leave nothing in a language the user wants.
+                    var lang = Languages.Normalize(h.Language);
+                    var hasRegular = allSubs.Any(o => o != h && !Tracks.IsHearingImpaired(o) && Languages.Normalize(o.Language) == lang);
+                    if (Languages.Matches(h.Language, langs) && !hasRegular)
+                    {
+                        Console.WriteLine($"KEEP  {item.Name}: hearing-impaired {lang} subtitle is the only {lang} subtitle");
+                        return true;
+                    }
+                    return false;
+                }).ToList();
             }
             if (opt.RemoveAudio) keepAudio = keepAudio.Where(Selected).ToList();
             if (opt.RemoveSubtitles) keepSubs = keepSubs.Where(Selected).ToList();
@@ -136,7 +155,7 @@ public static class Fixer
     }
 
     private static string Describe(IEnumerable<StreamInfo> streams) =>
-        string.Join(", ", streams.Select(s => Languages.Normalize(s.Language) + (Tracks.IsCommentary(s) ? " (commentary)" : "")));
+        string.Join(", ", streams.Select(s => Languages.Normalize(s.Language) + (Tracks.IsCommentary(s) ? " (commentary)" : "") + (Tracks.IsHearingImpaired(s) ? " (HI)" : "")));
 
     private static async Task<bool> EditMkvAsync(string path, List<StreamInfo> audio, List<StreamInfo> subs,
         StreamInfo? audioTarget, StreamInfo? subTarget, FixOptions opt)

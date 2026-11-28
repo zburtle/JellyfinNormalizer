@@ -11,7 +11,7 @@ Usage:
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
   jfnorm identify [--apply] [--backup]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
-               [--remove-audio] [--remove-commentary] [--remove-subs | --remove-subs-if-none]
+               [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
                [--ffmpeg PATH] [--mkvpropedit PATH]
 
@@ -55,6 +55,9 @@ fix:
   --remove-commentary
                    Remove commentary tracks (audio and subtitles) in any language, recognized by
                    track title ("Director's Commentary", etc.). Never removes the last real audio track.
+  --remove-hi      Remove hearing-impaired subtitles (SDH/CC), recognized by Jellyfin's flag or the
+                   title. A hearing-impaired track is kept when it is the only subtitle in a wanted
+                   language, so the file still has subtitles you asked for.
   --remove-subs    Remove subtitle tracks not in a wanted language.
   --remove-subs-if-none
                    Remove ALL subtitles from a file when none are in a wanted language.
@@ -193,6 +196,7 @@ try
                 Backup = opts.ContainsKey("backup") || cfg.Backup,
                 RemoveAudio = opts.ContainsKey("remove-audio") || cfg.RemoveAudio,
                 RemoveCommentary = opts.ContainsKey("remove-commentary") || cfg.RemoveCommentary,
+                RemoveHearingImpaired = opts.ContainsKey("remove-hi") || cfg.RemoveHearingImpaired,
                 RemoveSubtitles = opts.ContainsKey("remove-subs") || cfg.RemoveSubtitles,
                 RemoveSubsIfNoneSelected = opts.ContainsKey("remove-subs-if-none") || cfg.RemoveSubsIfNoneSelected,
             };

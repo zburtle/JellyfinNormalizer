@@ -16,6 +16,7 @@ public class AppConfig
     public bool IgnoreUndefined { get; set; }
     public bool RemoveAudio { get; set; }
     public bool RemoveCommentary { get; set; }
+    public bool RemoveHearingImpaired { get; set; }
     public bool RemoveSubtitles { get; set; }
     public bool RemoveSubsIfNoneSelected { get; set; }
     public string FFmpeg { get; set; } = "";
