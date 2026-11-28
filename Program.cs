@@ -72,9 +72,12 @@ if (args.Length == 3 && args[0] == "--finish-update") return await Updater.Finis
 // Always update automatically and silently; the new version takes effect on the next launch.
 await Updater.CheckAsync();
 
+// Help starts with the running version.
+var HelpText = Usage.Replace("jfnorm - ", $"jfnorm {Updater.CurrentVersion()} - ");
+
 try
 {
-    if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(Usage); return 0; }
+    if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(HelpText); return 0; }
     if (args[0] is "--version" or "version") { Console.WriteLine(Updater.CurrentVersion()); return 0; }
 
     var cmd = args[0].ToLowerInvariant();
@@ -210,7 +213,7 @@ try
         }
 
         default:
-            Console.Error.WriteLine($"Unknown command '{cmd}'.\n\n{Usage}");
+            Console.Error.WriteLine($"Unknown command '{cmd}'.\n\n{HelpText}");
             return 2;
     }
 }
