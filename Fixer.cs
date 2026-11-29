@@ -10,6 +10,9 @@ public class FixOptions
     public bool Backup { get; set; }
     /// <summary>Remove commentary audio and subtitle tracks (any language).</summary>
     public bool RemoveCommentary { get; set; }
+    /// <summary>identify: also listen to untagged audio (whisper.cpp) to find its language.</summary>
+    public bool Speech { get; set; }
+    public WhisperTool? Whisper { get; set; }
     /// <summary>Remove hearing-impaired (SDH/CC) subtitles, unless one is the only subtitle in a selected language.</summary>
     public bool RemoveHearingImpaired { get; set; }
     /// <summary>Remove embedded audio tracks that are not in a selected language.</summary>

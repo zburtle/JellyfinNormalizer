@@ -9,7 +9,7 @@ Usage:
   jfnorm configure                 Interactive setup; saves settings for later runs
   jfnorm libraries [--url URL] [--key KEY]
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
-  jfnorm identify [--apply] [--backup]   Find the language of untagged (und) tracks
+  jfnorm identify [--apply] [--backup] [--no-speech]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
                [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
@@ -37,8 +37,12 @@ eports (timestamped copy + latest.json).
 identify:
   Reads the scan report and works out the language of tracks tagged "und": from the track
   title ("English 5.1"), or, for embedded text subtitles, by detecting the language of the
-  subtitle text (needs 90%+ confidence). Untagged audio without a telling title is not
-  identified. Dry run unless --apply is given; --apply writes the language into the file
+  subtitle text (needs 90%+ confidence). Untagged audio without a telling title is identified
+  by listening (three 30-second clips from the middle) with whisper.cpp, which runs locally;
+  nothing is uploaded. Pass --no-speech to skip this. The first use
+  downloads whisper.cpp and a model (about 160 MB, checksum-verified). It takes several seconds
+  per track, results are cached, and a language is only accepted when the clips agree.
+  Dry run unless --apply is given; --apply writes the language into the file
   (MKV in place with mkvpropedit, anything else with an ffmpeg stream-copy remux).
   Run 'scan' again afterwards.
 
@@ -206,12 +210,18 @@ try
                 if (eq <= 0) { Console.Error.WriteLine($"Bad --path-map '{m}', expected FROM=TO"); return 2; }
                 fo.PathMaps.Add((m[..eq], m[(eq + 1)..]));
             }
+            fo.Speech = cmd == "identify" && !opts.ContainsKey("no-speech"); // on by default
             if (fo.Apply || cmd == "identify")
             {
                 // Make sure ffmpeg exists before touching anything; downloads it on first run.
                 var ff = await Tools.EnsureFFmpegAsync(fo.FFmpeg);
                 if (ff != null) fo.FFmpeg = ff;
                 else Console.Error.WriteLine("Continuing without ffmpeg: only MKV files with mkvpropedit can be fixed.");
+            }
+            if (fo.Speech)
+            {
+                fo.Whisper = await Tools.EnsureWhisperAsync();
+                if (fo.Whisper == null) fo.Speech = false;
             }
             return cmd == "identify" ? await Identifier.RunAsync(report, jf, fo) : await Fixer.RunAsync(report, jf, fo);
         }

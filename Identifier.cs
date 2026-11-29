@@ -21,6 +21,9 @@ public static class Identifier
         var detector = new LanguageDetector { RandomSeed = 1 };
         detector.AddAllLanguages();
 
+        // Listening to audio is on by default (--no-speech turns it off): it downloads whisper.cpp on first use and takes CPU time.
+        var speech = opt.Speech && opt.Whisper != null ? new SpeechDetector(opt.FFmpeg, opt.Whisper) : null;
+
         int files = 0, tagged = 0, unresolvedAudio = 0, unresolvedSubs = 0, failed = 0, written = 0;
         bool? haveMkvProp = null;
 
@@ -34,16 +37,22 @@ public static class Identifier
             var path = Fixer.MapPath(item.Path, opt.PathMaps);
             var findings = new List<Finding>();
 
+            var missingFile = false;
             for (var i = 0; i < audio.Count; i++)
             {
                 if (!Und(audio[i])) continue;
                 var hint = FromTitle(audio[i]);
-                if (hint != null) findings.Add(new Finding(item, audio[i], "audio", i, hint, $"title \"{audio[i].Title ?? audio[i].DisplayTitle}\""));
+                if (hint != null) { findings.Add(new Finding(item, audio[i], "audio", i, hint, $"title \"{audio[i].Title ?? audio[i].DisplayTitle}\"")); continue; }
+                if (speech == null) { unresolvedAudio++; continue; }
+
+                if (path == null || !File.Exists(path)) { missingFile = true; break; }
+                Console.WriteLine($"LISTEN {item.Name}: audio #{i + 1}...");
+                var heard = await speech.DetectAsync(path, i);
+                if (heard != null) findings.Add(new Finding(item, audio[i], "audio", i, heard.Value.Language, $"speech, {heard.Value.Confidence:P0} sure"));
                 else unresolvedAudio++;
             }
 
-            var missingFile = false;
-            for (var i = 0; i < subs.Count; i++)
+            for (var i = 0; i < subs.Count && !missingFile; i++)
             {
                 if (!Und(subs[i])) continue;
                 var hint = FromTitle(subs[i]);
@@ -85,7 +94,7 @@ public static class Identifier
 
         Console.WriteLine();
         Console.WriteLine($"{(opt.Apply ? "Tagged" : "Would tag")} {tagged} track(s) in {files} file(s). " +
-                          $"Could not identify: {unresolvedAudio} audio (needs speech detection), {unresolvedSubs} subtitle (image-based or unclear). Failed: {failed}.");
+                          $"Could not identify: {unresolvedAudio} audio ({(speech != null ? "unclear speech" : "run without --no-speech to listen")}), {unresolvedSubs} subtitle (image-based or unclear). Failed: {failed}.");
         if (!opt.Apply && tagged > 0) Console.WriteLine("Dry run only. Re-run with --apply to write the tags.");
         if (opt.Apply && written > 0) Console.WriteLine("Run 'scan' again to refresh the report.");
         return failed > 0 ? 1 : 0;
