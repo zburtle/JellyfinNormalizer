@@ -25,7 +25,7 @@ public static class Identifier
         // Listening to audio is on by default (--no-speech turns it off): it downloads whisper.cpp on first use and takes CPU time.
         var speech = opt.Speech && opt.Whisper != null ? new SpeechDetector(opt.FFmpeg, opt.Whisper) : null;
 
-        int files = 0, tagged = 0, unresolvedAudio = 0, unresolvedSubs = 0, failed = 0, written = 0;
+        int skippedFormat = 0, files = 0, tagged = 0, unresolvedAudio = 0, unresolvedSubs = 0, failed = 0, written = 0;
         bool? haveMkvProp = null;
 
         foreach (var item in report.Items)
@@ -37,6 +37,15 @@ public static class Identifier
 
             var path = Fixer.MapPath(item.Path, opt.PathMaps);
             var findings = new List<Finding>();
+
+            // Some containers (AVI, MPEG-PS, ...) have nowhere to store a track language, so a tag could never
+            // stick. Skip them up front rather than spending time identifying tracks we cannot write.
+            if (path != null && !CanStoreLanguage(path))
+            {
+                Console.WriteLine($"SKIP  {item.Name}: {Path.GetExtension(path).ToLowerInvariant()} files cannot store track languages.");
+                skippedFormat++;
+                continue;
+            }
 
             var missingFile = false;
             for (var i = 0; i < audio.Count; i++)
@@ -120,7 +129,7 @@ public static class Identifier
             if (path == null || !File.Exists(path)) { Console.WriteLine($"FAIL  {item.Name}: file not found at {path ?? item.Path}"); failed++; continue; }
 
             var isMkv = path.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase);
-            haveMkvProp ??= isMkv ? await Tools.RunsAsync(opt.MkvPropEdit, "--version") : false;
+            if (isMkv) haveMkvProp ??= await Tools.RunsAsync(opt.MkvPropEdit, "--version");
             var ok = await WriteTagsAsync(path, audio, subs, findings, isMkv && haveMkvProp == true, opt);
             if (!ok) { failed++; continue; }
             try { await jf.RefreshItemAsync(item.Id); }
@@ -130,7 +139,7 @@ public static class Identifier
 
         Console.WriteLine();
         Console.WriteLine($"{(opt.Apply ? "Tagged" : "Would tag")} {tagged} track(s) in {files} file(s). " +
-                          $"Could not identify: {unresolvedAudio} audio ({(speech != null ? "unclear speech" : "run without --no-speech to listen")}), {unresolvedSubs} subtitle (image-based or unclear). Failed: {failed}.");
+                          $"Could not identify: {unresolvedAudio} audio ({(speech != null ? "unclear speech" : "run without --no-speech to listen")}), {unresolvedSubs} subtitle (image-based or unclear). Skipped (format cannot hold languages): {skippedFormat}. Failed: {failed}.");
         if (!opt.Apply && tagged > 0) Console.WriteLine("Dry run only. Re-run with --apply to write the tags.");
         if (opt.Apply && written > 0) Console.WriteLine("Run 'scan' again to refresh the report.");
         return failed > 0 ? 1 : 0;
@@ -205,6 +214,11 @@ public static class Identifier
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
+
+    private static readonly HashSet<string> LanguageCapable = new(StringComparer.OrdinalIgnoreCase)
+        { ".mkv", ".mka", ".webm", ".mp4", ".m4v", ".mov", ".m4a", ".ts", ".m2ts", ".mts" };
+
+    private static bool CanStoreLanguage(string path) => LanguageCapable.Contains(Path.GetExtension(path));
 
     private static string CleanSubtitleText(string srt)
     {
