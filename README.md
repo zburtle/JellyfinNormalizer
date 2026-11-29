@@ -23,3 +23,18 @@ Track removal rewrites files (stream copy, no re-encode). Try a dry run first an
 Every push builds a Windows x64 MSI in GitHub Actions (see `.github/workflows/build.yml`).
 Pushing a tag like `v1.0.0` also publishes it as a GitHub release. The MSI installs `jfnorm.exe`
 to Program Files and adds it to the system PATH.
+
+## Dependencies
+
+Nothing needs to be installed by hand. The app downloads what it needs on first use into
+`%LOCALAPPDATA%\JellyfinNormalizer\tools`, pinned to exact versions and verified with SHA-256
+(Microsoft's Visual C++ installer is checked for a valid Microsoft signature instead):
+
+| Tool | Used for | When |
+|---|---|---|
+| ffmpeg | rewriting files, reading subtitle text | `fix --apply`, `identify` |
+| MKVToolNix (`mkvpropedit`) | instant in-place MKV edits (Windows x64; elsewhere ffmpeg is used) | `fix --apply`, `identify --apply` |
+| whisper.cpp + base model | identifying the language of untagged audio | `identify` (unless `--no-speech`) |
+| Visual C++ runtime | needed by whisper.cpp; installed only if missing (one UAC prompt) | `identify` on Windows |
+
+A copy already on PATH, or a path given with `--ffmpeg` / `--mkvpropedit`, is used instead.

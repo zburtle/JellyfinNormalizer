@@ -218,8 +218,15 @@ try
                 if (ff != null) fo.FFmpeg = ff;
                 else Console.Error.WriteLine("Continuing without ffmpeg: only MKV files with mkvpropedit can be fixed.");
             }
+            if (fo.Apply)
+            {
+                // mkvpropedit makes MKV changes instant; fetched automatically on Windows, otherwise ffmpeg is used.
+                var mp = await Tools.EnsureMkvPropEditAsync(fo.MkvPropEdit);
+                if (mp != null) fo.MkvPropEdit = mp;
+            }
             if (fo.Speech)
             {
+                await Tools.EnsureVcRuntimeAsync(); // whisper.cpp needs it on Windows
                 fo.Whisper = await Tools.EnsureWhisperAsync();
                 if (fo.Whisper == null) fo.Speech = false;
             }

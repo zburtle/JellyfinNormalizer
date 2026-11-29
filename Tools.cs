@@ -201,6 +201,119 @@ public static class Tools
         }
     }
 
+    // MKVToolNix portable build, pinned to an exact version with its published SHA-256.
+    private const string MkvToolNixVersion = "104.0";
+    private const string MkvToolNixZipSha256 = "74fc4c80a3c0dae127b6a392ede5f87ec5a24108c3709a1f1ec2cb1360087d78";
+
+    /// <summary>
+    /// mkvpropedit edits MKV flags in place (instant). Uses the --mkvpropedit path, PATH, a normal MKVToolNix
+    /// install, or a previously downloaded copy; otherwise downloads MKVToolNix (Windows x64, about 100 MB,
+    /// checksum-verified). Elsewhere it returns null and MKV files fall back to ffmpeg.
+    /// </summary>
+    public static async Task<string?> EnsureMkvPropEditAsync(string? configured)
+    {
+        if (!string.IsNullOrEmpty(configured) && configured != "mkvpropedit") return configured;
+        if (await RunsAsync("mkvpropedit", "--version")) return "mkvpropedit";
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != Architecture.X64) return null;
+
+        var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MKVToolNix", "mkvpropedit.exe");
+        if (File.Exists(installed) && await RunsAsync(installed, "--version")) return installed;
+
+        var dir = Path.Combine(ToolsDir, "mkvtoolnix-" + MkvToolNixVersion);
+        string? Find() => Directory.Exists(dir)
+            ? Directory.EnumerateFiles(dir, "mkvpropedit.exe", SearchOption.AllDirectories).FirstOrDefault() : null;
+        var existing = Find();
+        if (existing != null && await RunsAsync(existing, "--version")) return existing;
+
+        try
+        {
+            Console.WriteLine($"mkvpropedit not found. Downloading MKVToolNix {MkvToolNixVersion} (about 100 MB, one time)...");
+            Directory.CreateDirectory(dir);
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("JellyfinNormalizer");
+            var zip = Path.Combine(dir, "mkvtoolnix.zip");
+            await DownloadVerifiedAsync(http,
+                $"https://mkvtoolnix.download/windows/releases/{MkvToolNixVersion}/mkvtoolnix-64-bit-{MkvToolNixVersion}.zip",
+                zip, MkvToolNixZipSha256);
+            ZipFile.ExtractToDirectory(zip, dir, overwriteFiles: true);
+            File.Delete(zip);
+            var exe = Find() ?? throw new InvalidOperationException("mkvpropedit.exe not found in the archive");
+            if (!await RunsAsync(exe, "--version")) throw new InvalidOperationException("downloaded mkvpropedit does not run");
+            Console.WriteLine($"Installed mkvpropedit to {exe}");
+            return exe;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Could not download MKVToolNix: {ex.Message}. MKV files will be handled with ffmpeg instead.");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// whisper.cpp needs the Microsoft Visual C++ runtime. If it is missing (a clean Windows install), downloads
+    /// Microsoft's redistributable, checks it is validly signed by Microsoft, and installs it. That is a system
+    /// component, so Windows shows one UAC prompt. Returns false if it could not be made available.
+    /// </summary>
+    public static async Task<bool> EnsureVcRuntimeAsync()
+    {
+        if (!OperatingSystem.IsWindows()) return true;
+        var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        bool Present() => new[] { "vcruntime140.dll", "msvcp140.dll" }.All(f => File.Exists(Path.Combine(sys, f)));
+        if (Present()) return true;
+
+        try
+        {
+            var arm = RuntimeInformation.OSArchitecture == Architecture.Arm64;
+            var url = arm ? "https://aka.ms/vs/17/release/vc_redist.arm64.exe" : "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+            Console.WriteLine("The Microsoft Visual C++ runtime is missing. Downloading Microsoft's installer (about 25 MB)...");
+            var exe = Path.Combine(Path.GetTempPath(), "jfnorm-vc_redist-" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("JellyfinNormalizer");
+                await using (var s = await http.GetStreamAsync(url))
+                await using (var f = File.Create(exe))
+                    await s.CopyToAsync(f);
+
+                if (!await IsSignedByMicrosoftAsync(exe))
+                    throw new InvalidOperationException("the download is not validly signed by Microsoft, refusing to run it");
+
+                Console.WriteLine("Installing it now. Windows will ask for permission once.");
+                var psi = new ProcessStartInfo(exe, "/install /quiet /norestart") { UseShellExecute = true, Verb = "runas" };
+                using var p = Process.Start(psi)!;
+                await p.WaitForExitAsync();
+                // 0 = installed, 3010 = installed but a reboot is pending, 1638 = a newer version is present.
+                if (p.ExitCode is not (0 or 3010 or 1638)) throw new InvalidOperationException($"installer exited with code {p.ExitCode}");
+            }
+            finally { try { File.Delete(exe); } catch { } }
+
+            if (!Present()) throw new InvalidOperationException("the runtime still is not present (a restart may be needed)");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Could not install the Visual C++ runtime: {ex.Message}. Speech detection may not work.");
+            return false;
+        }
+    }
+
+    /// <summary>True if the file has a valid Authenticode signature whose publisher is Microsoft Corporation.</summary>
+    public static async Task<bool> IsSignedByMicrosoftAsync(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        var script = $"$s = Get-AuthenticodeSignature -LiteralPath '{path.Replace("'", "''")}'; " +
+                     "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') { exit 0 } else { exit 1 }";
+        var psi = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-Command", script }) psi.ArgumentList.Add(a);
+        try
+        {
+            using var p = Process.Start(psi)!;
+            await p.WaitForExitAsync();
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
     public static async Task<bool> RunsAsync(string exe, string versionArg = "-version")
     {
         try
