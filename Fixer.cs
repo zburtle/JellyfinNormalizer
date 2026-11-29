@@ -257,7 +257,9 @@ public static class Fixer
         var expectSubs = keepSubs.Select(s => Languages.Normalize(s.Language)).ToList();
         if (result == null || !result.Audio.SequenceEqual(expectAudio) || !result.Subs.SequenceEqual(expectSubs))
         {
-            Console.WriteLine($"FAIL  {path}: remuxed file has unexpected tracks; original left untouched.");
+            Console.WriteLine($"FAIL  {path}: remuxed file has unexpected tracks; original left untouched. " +
+                (result == null ? "ffmpeg could not read the new file." :
+                $"Expected audio [{string.Join(",", expectAudio)}] subs [{string.Join(",", expectSubs)}], got audio [{string.Join(",", result.Audio)}] subs [{string.Join(",", result.Subs)}]."));
             TryDelete(tmp);
             return false;
         }
