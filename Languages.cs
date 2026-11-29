@@ -63,6 +63,27 @@ public static class Languages
         new[] { "urd", "ur", "urdu" },
         new[] { "fil", "tl", "tgl", "filipino", "tagalog" },
         new[] { "lat", "la", "latin" },
+        // Languages whose ISO 639-2/B code differs from the /T code: ffmpeg writes B ("alb"), Jellyfin reports T ("sqi").
+        new[] { "sqi", "sq", "alb", "albanian" },
+        new[] { "mkd", "mk", "mac", "macedonian" },
+        new[] { "hye", "hy", "arm", "armenian" },
+        new[] { "kat", "ka", "geo", "georgian" },
+        new[] { "mya", "my", "bur", "burmese" },
+        new[] { "mri", "mi", "mao", "maori" },
+        new[] { "bod", "bo", "tib", "tibetan" },
+        new[] { "cym", "cy", "wel", "welsh" },
+        new[] { "mar", "mr", "marathi" },
+        new[] { "mal", "ml", "malayalam" },
+        new[] { "kan", "kn", "kannada" },
+        new[] { "guj", "gu", "gujarati" },
+        new[] { "pan", "pa", "punjabi", "panjabi" },
+        new[] { "sin", "si", "sinhala", "sinhalese" },
+        new[] { "nep", "ne", "nepali" },
+        new[] { "afr", "af", "afrikaans" },
+        new[] { "swa", "sw", "swahili" },
+        new[] { "bos", "bs", "bosnian" },
+        new[] { "mlt", "mt", "maltese" },
+        new[] { "gle", "ga", "irish" },
     };
 
     private static readonly Dictionary<string, string> Map = Build();
