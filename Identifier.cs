@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using LanguageDetection;
 
@@ -52,20 +53,32 @@ public static class Identifier
                 else unresolvedAudio++;
             }
 
-            for (var i = 0; i < subs.Count && !missingFile; i++)
+            // Title hints first. Whatever is left needs its text read, and all of those tracks are
+            // read in a single pass over the file.
+            var needText = new List<int>();
+            for (var i = 0; i < subs.Count; i++)
             {
                 if (!Und(subs[i])) continue;
                 var hint = FromTitle(subs[i]);
                 if (hint != null) { findings.Add(new Finding(item, subs[i], "subtitle", i, hint, $"title \"{subs[i].Title ?? subs[i].DisplayTitle}\"")); continue; }
-
-                if (path == null || !File.Exists(path)) { missingFile = true; break; }
-                var text = await ReadSubtitleTextAsync(opt.FFmpeg, path, i);
-                if (text == null || text.Length < MinTextChars) { unresolvedSubs++; continue; } // image-based or too short
-                var best = detector.DetectAll(text).OrderByDescending(d => d.Probability).FirstOrDefault();
-                var code = best == null ? "" : Languages.Normalize(best.Language);
-                if (best != null && best.Probability >= MinConfidence && Languages.IsThreeLetterCode(code))
-                    findings.Add(new Finding(item, subs[i], "subtitle", i, code, $"subtitle text, {best.Probability:P0} sure"));
-                else unresolvedSubs++;
+                needText.Add(i);
+            }
+            if (needText.Count > 0 && !missingFile)
+            {
+                if (path == null || !File.Exists(path)) missingFile = true;
+                else
+                {
+                    var texts = await ReadSubtitleTextsAsync(opt.FFmpeg, path, needText, subs);
+                    foreach (var i in needText)
+                    {
+                        if (!texts.TryGetValue(i, out var text) || text.Length < MinTextChars) { unresolvedSubs++; continue; } // image-based or too little text
+                        var best = detector.DetectAll(text).OrderByDescending(d => d.Probability).FirstOrDefault();
+                        var code = best == null ? "" : Languages.Normalize(best.Language);
+                        if (best != null && best.Probability >= MinConfidence && Languages.IsThreeLetterCode(code))
+                            findings.Add(new Finding(item, subs[i], "subtitle", i, code, $"subtitle text, {best.Probability:P0} sure"));
+                        else unresolvedSubs++;
+                    }
+                }
             }
 
             if (missingFile)
@@ -108,18 +121,77 @@ public static class Identifier
         return langs.Count == 1 ? langs.First() : null;
     }
 
-    private static async Task<string?> ReadSubtitleTextAsync(string ffmpeg, string path, int subOrdinal)
+    // 25 minutes of subtitles is far more dialogue than detection needs, and it means ffmpeg
+    // only reads the start of the file instead of all of it.
+    private const int WindowSeconds = 1500;
+
+    private static readonly string[] BitmapSubtitleCodecs =
+        { "hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub", "xsub" };
+
+    /// <summary>Text of each requested subtitle track (by position among the file's subtitle tracks); unreadable ones are absent.</summary>
+    private static async Task<Dictionary<int, string>> ReadSubtitleTextsAsync(string ffmpeg, string path, List<int> ordinals, List<StreamInfo> subs)
     {
-        var (code, output) = await Fixer.RunToolAsync(ffmpeg,
-            new[] { "-v", "error", "-nostdin", "-i", path, "-map", $"0:s:{subOrdinal}", "-f", "srt", "-" });
-        if (code != 0) return null; // e.g. bitmap subtitles (PGS/VobSub) cannot be converted to text
+        var texts = new Dictionary<int, string>();
+        // Image-based subtitles (PGS, VobSub) cannot be turned into text, so do not even try.
+        var todo = ordinals.Where(o => !BitmapSubtitleCodecs.Contains(subs[o].Codec ?? "", StringComparer.OrdinalIgnoreCase)).ToList();
+        if (todo.Count == 0) return texts;
+
+        await ExtractWindowAsync(ffmpeg, path, todo, 0, texts);
+
+        // Tracks with little dialogue early on (forced or sparse subtitles) also get a window from the middle.
+        var sparse = todo.Where(o => !texts.TryGetValue(o, out var t) || t.Length < MinTextChars).ToList();
+        if (sparse.Count > 0)
+        {
+            var duration = await SpeechDetector.GetDurationAsync(ffmpeg, path);
+            if (duration > 2 * WindowSeconds)
+                await ExtractWindowAsync(ffmpeg, path, sparse, duration * 0.5, texts);
+        }
+        return texts;
+    }
+
+    /// <summary>One ffmpeg pass that writes every requested track from a window of the file; keeps the longest text seen per track.</summary>
+    private static async Task ExtractWindowAsync(string ffmpeg, string path, List<int> ordinals, double startSeconds, Dictionary<int, string> texts)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "jfnorm-subs", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            async Task<bool> PassAsync(List<int> group)
+            {
+                var args = new List<string> { "-nostdin", "-y", "-v", "error" };
+                if (startSeconds > 0) { args.Add("-ss"); args.Add(startSeconds.ToString("F1", CultureInfo.InvariantCulture)); }
+                args.AddRange(new[] { "-t", WindowSeconds.ToString(), "-i", path });
+                foreach (var o in group)
+                    args.AddRange(new[] { "-map", $"0:s:{o}", "-f", "srt", Path.Combine(dir, $"s{o}.srt") });
+                var (rc, _) = await Fixer.RunToolAsync(ffmpeg, args);
+                return rc == 0;
+            }
+
+            // If ffmpeg rejects any track in the batch (for example an image-based one from an older report),
+            // fall back to reading each track on its own so one bad track cannot hide the others.
+            if (!await PassAsync(ordinals) && ordinals.Count > 1)
+                foreach (var o in ordinals) await PassAsync(new List<int> { o });
+
+            foreach (var o in ordinals)
+            {
+                var f = Path.Combine(dir, $"s{o}.srt");
+                if (!File.Exists(f)) continue;
+                var text = CleanSubtitleText(await File.ReadAllTextAsync(f));
+                if (!texts.TryGetValue(o, out var existing) || text.Length > existing.Length) texts[o] = text;
+            }
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    private static string CleanSubtitleText(string srt)
+    {
         var sb = new System.Text.StringBuilder();
-        foreach (var raw in output.Split('\n'))
+        foreach (var raw in srt.Split('\n'))
         {
             var line = raw.Trim();
             if (line.Length == 0 || line.Contains("-->") || line.All(char.IsDigit)) continue;
             line = Regex.Replace(line, @"<[^>]+>|\{[^}]*\}", "");
-            line = line.Replace("♪", "").Trim();
+            line = line.Replace("\u266A", "").Trim();
             if (line.Length > 0) sb.Append(line).Append(' ');
             if (sb.Length > 20000) break;
         }

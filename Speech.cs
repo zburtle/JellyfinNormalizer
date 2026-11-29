@@ -52,7 +52,7 @@ public sealed class SpeechDetector
 
     private async Task<(string Language, double Confidence)?> DetectUncachedAsync(string path, int audioOrdinal)
     {
-        var duration = await GetDurationAsync(path);
+        var duration = await GetDurationAsync(_ffmpeg, path);
         double[] offsets =
             duration >= 180 ? new[] { duration * 0.2, duration * 0.5, duration * 0.8 }
             : duration >= 45 ? new[] { duration * 0.4 }
@@ -96,9 +96,9 @@ public sealed class SpeechDetector
         return best.Count >= 2 && best.Mean >= 0.80 ? (best.Lang, best.Mean) : null;
     }
 
-    private async Task<double> GetDurationAsync(string path)
+    internal static async Task<double> GetDurationAsync(string ffmpeg, string path)
     {
-        var (_, output) = await Fixer.RunToolAsync(_ffmpeg, new[] { "-hide_banner", "-i", path });
+        var (_, output) = await Fixer.RunToolAsync(ffmpeg, new[] { "-hide_banner", "-i", path });
         var m = Regex.Match(output, @"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
         return m.Success
             ? int.Parse(m.Groups[1].Value) * 3600 + int.Parse(m.Groups[2].Value) * 60 + double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture)
