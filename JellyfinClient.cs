@@ -83,6 +83,12 @@ public sealed class JellyfinClient : IDisposable
         resp.EnsureSuccessStatusCode();
     }
 
+    public async Task RefreshLibraryAsync()
+    {
+        using var resp = await _http.PostAsync("Library/Refresh", null);
+        resp.EnsureSuccessStatusCode();
+    }
+
     private async Task<JsonDocument> GetJsonAsync(string url)
     {
         using var resp = await _http.GetAsync(url);

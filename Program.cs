@@ -9,6 +9,7 @@ Usage:
   jfnorm configure                 Interactive setup; saves settings for later runs
   jfnorm libraries [--url URL] [--key KEY]
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
+  jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
   jfnorm identify [--apply] [--backup] [--no-speech]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
                [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
@@ -45,6 +46,15 @@ identify:
   Dry run unless --apply is given; --apply writes the language into the file
   (MKV in place with mkvpropedit, anything else with an ffmpeg stream-copy remux).
   Run 'scan' again afterwards.
+
+convert:
+  Converts every .avi in the scan report to .mp4 next to it. AVI cannot hold track languages or
+  default flags; MP4 can. Video is always re-encoded to H.265 and audio to AAC 192k (lossy).
+  Uses the NVIDIA GPU (hevc_nvenc) when ffmpeg can, which is many times faster; otherwise the
+  CPU (x265, CRF 24), which is slow. --cpu forces the CPU: smaller files, much longer.
+  The original is deleted only after the new file is checked (same tracks and length);
+  --backup keeps it as FILE.avi.orig. Dry run unless --apply is given. Afterwards Jellyfin is
+  asked to rescan. Then run 'scan' and 'identify --apply'.
 
 fix:
   Reads the scan report. For each item that has a wanted-language audio track, makes
@@ -188,6 +198,7 @@ try
 
         case "fix":
         case "identify":
+        case "convert":
         {
             if (!File.Exists(reportPath)) { Console.Error.WriteLine($"Report not found: {reportPath}. Run 'scan' first (it saves a report automatically)."); return 2; }
             var report = JsonSerializer.Deserialize<ScanReport>(await File.ReadAllTextAsync(reportPath))!;
@@ -198,6 +209,7 @@ try
                 MkvPropEdit = One("mkvpropedit", null, Or(cfg.MkvPropEdit, "mkvpropedit")),
                 FFmpeg = One("ffmpeg", null, Or(cfg.FFmpeg, "ffmpeg")),
                 Backup = opts.ContainsKey("backup") || cfg.Backup,
+                Cpu = opts.ContainsKey("cpu"),
                 RemoveAudio = opts.ContainsKey("remove-audio") || cfg.RemoveAudio,
                 RemoveCommentary = opts.ContainsKey("remove-commentary") || cfg.RemoveCommentary,
                 RemoveHearingImpaired = opts.ContainsKey("remove-hi") || cfg.RemoveHearingImpaired,
@@ -211,14 +223,14 @@ try
                 fo.PathMaps.Add((m[..eq], m[(eq + 1)..]));
             }
             fo.Speech = cmd == "identify" && !opts.ContainsKey("no-speech"); // on by default
-            if (fo.Apply || cmd == "identify")
+            if (fo.Apply || cmd is "identify" or "convert")
             {
                 // Make sure ffmpeg exists before touching anything; downloads it on first run.
                 var ff = await Tools.EnsureFFmpegAsync(fo.FFmpeg);
                 if (ff != null) fo.FFmpeg = ff;
                 else Console.Error.WriteLine("Continuing without ffmpeg: only MKV files with mkvpropedit can be fixed.");
             }
-            if (fo.Apply)
+            if (fo.Apply && cmd != "convert")
             {
                 // mkvpropedit makes MKV changes instant; fetched automatically on Windows, otherwise ffmpeg is used.
                 var mp = await Tools.EnsureMkvPropEditAsync(fo.MkvPropEdit);
@@ -230,7 +242,12 @@ try
                 fo.Whisper = await Tools.EnsureWhisperAsync();
                 if (fo.Whisper == null) fo.Speech = false;
             }
-            return cmd == "identify" ? await Identifier.RunAsync(report, jf, fo) : await Fixer.RunAsync(report, jf, fo);
+            return cmd switch
+            {
+                "identify" => await Identifier.RunAsync(report, jf, fo),
+                "convert" => await Converter.RunAsync(report, jf, fo),
+                _ => await Fixer.RunAsync(report, jf, fo),
+            };
         }
 
         default:

@@ -8,6 +8,8 @@ public class FixOptions
     public bool Apply { get; set; }
     public bool Subtitles { get; set; }
     public bool Backup { get; set; }
+    /// <summary>convert: force the CPU (x265) encoder instead of NVIDIA hardware encoding.</summary>
+    public bool Cpu { get; set; }
     /// <summary>Remove commentary audio and subtitle tracks (any language).</summary>
     public bool RemoveCommentary { get; set; }
     /// <summary>identify: also listen to untagged audio (whisper.cpp) to find its language.</summary>
