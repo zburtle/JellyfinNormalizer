@@ -68,15 +68,38 @@ public static class Identifier
                 if (path == null || !File.Exists(path)) missingFile = true;
                 else
                 {
-                    var texts = await ReadSubtitleTextsAsync(opt.FFmpeg, path, needText, subs);
+                    // Results from an earlier run (e.g. the dry run before --apply) are reused as long as the file is unchanged.
+                    var uncached = new List<int>();
                     foreach (var i in needText)
                     {
-                        if (!texts.TryGetValue(i, out var text) || text.Length < MinTextChars) { unresolvedSubs++; continue; } // image-based or too little text
-                        var best = detector.DetectAll(text).OrderByDescending(d => d.Probability).FirstOrDefault();
-                        var code = best == null ? "" : Languages.Normalize(best.Language);
-                        if (best != null && best.Probability >= MinConfidence && Languages.IsThreeLetterCode(code))
-                            findings.Add(new Finding(item, subs[i], "subtitle", i, code, $"subtitle text, {best.Probability:P0} sure"));
-                        else unresolvedSubs++;
+                        if (!ResultCache.TryGet(ResultCache.KeyFor("sub", path, i), out var cached)) { uncached.Add(i); continue; }
+                        if (cached.Language == "") unresolvedSubs++;
+                        else findings.Add(new Finding(item, subs[i], "subtitle", i, cached.Language, $"subtitle text, {cached.Confidence:P0} sure"));
+                    }
+
+                    var texts = uncached.Count > 0
+                        ? await ReadSubtitleTextsAsync(opt.FFmpeg, path, uncached, subs)
+                        : new Dictionary<int, string>();
+                    foreach (var i in uncached)
+                    {
+                        // Not readable (image-based, or ffmpeg failed): count it, but do not cache, so a later run tries again.
+                        if (!texts.TryGetValue(i, out var text)) { unresolvedSubs++; continue; }
+
+                        string lang = "";
+                        double conf = 0;
+                        if (text.Length >= MinTextChars) // too little text stays unresolved (and is remembered)
+                        {
+                            var best = detector.DetectAll(text).OrderByDescending(d => d.Probability).FirstOrDefault();
+                            var code = best == null ? "" : Languages.Normalize(best.Language);
+                            if (best != null && best.Probability >= MinConfidence && Languages.IsThreeLetterCode(code))
+                            {
+                                lang = code;
+                                conf = best.Probability;
+                            }
+                        }
+                        ResultCache.Set(ResultCache.KeyFor("sub", path, i), new ResultCache.Entry(lang, conf));
+                        if (lang == "") unresolvedSubs++;
+                        else findings.Add(new Finding(item, subs[i], "subtitle", i, lang, $"subtitle text, {conf:P0} sure"));
                     }
                 }
             }
@@ -202,11 +225,23 @@ public static class Identifier
         List<Finding> findings, bool useMkvProp, FixOptions opt)
     {
         // Confirm the file still has the tracks the scan saw, so a track number never points at the wrong stream.
+        // Track counts must match, and every track we are about to tag must still be untagged (or already carry
+        // the language we would set). Other tracks' tags may differ, e.g. when Jellyfin has not rescanned since an
+        // earlier run; that is harmless here because we only touch the tracks listed in the findings.
         var actual = await Fixer.ProbeAsync(opt.FFmpeg, path);
-        if (actual == null || !actual.Audio.SequenceEqual(audio.Select(a => Languages.Normalize(a.Language)))
-                          || !actual.Subs.SequenceEqual(subs.Select(s => Languages.Normalize(s.Language))))
+        string? problem = null;
+        if (actual == null) problem = "could not read the file with ffmpeg";
+        else if (actual.Audio.Count != audio.Count || actual.Subs.Count != subs.Count)
+            problem = $"file has {actual.Audio.Count} audio / {actual.Subs.Count} subtitle tracks, scan saw {audio.Count} / {subs.Count}";
+        else
+            foreach (var f in findings)
+            {
+                var cur = (f.Type == "audio" ? actual.Audio : actual.Subs)[f.Ordinal];
+                if (cur != "und" && cur != f.Language) { problem = $"{f.Type} track {f.Ordinal + 1} is already tagged '{cur}' in the file"; break; }
+            }
+        if (problem != null)
         {
-            Console.WriteLine($"FAIL  {path}: tracks in the file do not match the scan (changed since?). Re-run scan. Nothing was modified.");
+            Console.WriteLine($"FAIL  {path}: {problem} (changed since the scan?). Re-run scan. Nothing was modified.");
             return false;
         }
 
@@ -236,8 +271,8 @@ public static class Identifier
             return false;
         }
 
-        var expectAudio = audio.Select((a, i) => findings.FirstOrDefault(f => f.Type == "audio" && f.Ordinal == i)?.Language ?? Languages.Normalize(a.Language)).ToList();
-        var expectSubs = subs.Select((s, i) => findings.FirstOrDefault(f => f.Type == "subtitle" && f.Ordinal == i)?.Language ?? Languages.Normalize(s.Language)).ToList();
+        var expectAudio = actual!.Audio.Select((a, i) => findings.FirstOrDefault(f => f.Type == "audio" && f.Ordinal == i)?.Language ?? a).ToList();
+        var expectSubs = actual.Subs.Select((s, i) => findings.FirstOrDefault(f => f.Type == "subtitle" && f.Ordinal == i)?.Language ?? s).ToList();
         var result = await Fixer.ProbeAsync(opt.FFmpeg, tmp);
         if (result == null || !result.Audio.SequenceEqual(expectAudio) || !result.Subs.SequenceEqual(expectSubs))
         {

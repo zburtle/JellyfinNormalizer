@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace JellyfinNormalizer;
@@ -15,38 +14,23 @@ public sealed class SpeechDetector
 
     private readonly string _ffmpeg;
     private readonly WhisperTool _whisper;
-    private readonly Dictionary<string, CacheEntry> _cache;
-
-    public sealed record CacheEntry(string Language, double Confidence);
-
-    private static string CachePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JellyfinNormalizer", "speech-cache.json");
 
     public SpeechDetector(string ffmpeg, WhisperTool whisper)
     {
         _ffmpeg = ffmpeg;
         _whisper = whisper;
-        try { _cache = JsonSerializer.Deserialize<Dictionary<string, CacheEntry>>(File.ReadAllText(CachePath)) ?? new(); }
-        catch { _cache = new(); }
     }
 
     /// <summary>Language (canonical three-letter code) and confidence, or null if unclear.</summary>
     public async Task<(string Language, double Confidence)?> DetectAsync(string path, int audioOrdinal)
     {
         // Results are cached per file version, so a dry run followed by --apply listens only once.
-        var fi = new FileInfo(path);
-        var key = $"{path}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|{audioOrdinal}";
-        if (_cache.TryGetValue(key, out var hit))
+        var key = ResultCache.KeyFor("speech", path, audioOrdinal);
+        if (ResultCache.TryGet(key, out var hit))
             return hit.Language == "" ? null : (hit.Language, hit.Confidence);
 
         var result = await DetectUncachedAsync(path, audioOrdinal);
-        _cache[key] = result == null ? new CacheEntry("", 0) : new CacheEntry(result.Value.Language, result.Value.Confidence);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
-            File.WriteAllText(CachePath, JsonSerializer.Serialize(_cache));
-        }
-        catch { /* cache is an optimization only */ }
+        ResultCache.Set(key, result == null ? new ResultCache.Entry("", 0) : new ResultCache.Entry(result.Value.Language, result.Value.Confidence));
         return result;
     }
 

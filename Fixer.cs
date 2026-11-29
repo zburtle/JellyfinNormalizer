@@ -204,7 +204,10 @@ public static class Fixer
             if (actual == null || !actual.Audio.SequenceEqual(audio.Select(a => Languages.Normalize(a.Language)))
                               || !actual.Subs.SequenceEqual(subs.Select(s => Languages.Normalize(s.Language))))
             {
-                Console.WriteLine($"FAIL  {path}: tracks in the file do not match the scan (changed since?). Re-run scan. Nothing was modified.");
+                Console.WriteLine($"FAIL  {path}: tracks in the file do not match the scan (changed since?). " +
+                    (actual == null ? "ffmpeg could not read it. "
+                        : $"File: audio [{string.Join(",", actual.Audio)}] subs [{string.Join(",", actual.Subs)}]; scan: audio [{string.Join(",", audio.Select(a => Languages.Normalize(a.Language)))}] subs [{string.Join(",", subs.Select(s => Languages.Normalize(s.Language)))}]. ") +
+                    "Re-run scan. Nothing was modified.");
                 return false;
             }
         }
