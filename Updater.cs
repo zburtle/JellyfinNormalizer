@@ -52,11 +52,13 @@ public static class Updater
 
             CleanOldWork();
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            // No client-wide timeout (it cannot be changed after the first request); each call gets its own below.
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("JellyfinNormalizer-updater");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
 
-            using var doc = JsonDocument.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest"));
+            using var metaCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var doc = JsonDocument.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest", metaCts.Token));
             var root = doc.RootElement;
             var tag = root.GetProperty("tag_name").GetString() ?? "";
             if (!Version.TryParse(tag.TrimStart('v'), out var latest) || latest <= CurrentVersion()) return;
@@ -81,12 +83,12 @@ public static class Updater
             Directory.CreateDirectory(work);
             var msi = Path.Combine(work, msiName);
 
-            http.Timeout = TimeSpan.FromMinutes(10);
-            await using (var s = await http.GetStreamAsync(msiUrl))
+            using var dlCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            await using (var s = await http.GetStreamAsync(msiUrl, dlCts.Token))
             await using (var f = File.Create(msi))
                 await s.CopyToAsync(f);
 
-            var expected = (await http.GetStringAsync(shaUrl)).Split(' ', '\t', '\r', '\n')[0];
+            var expected = (await http.GetStringAsync(shaUrl, dlCts.Token)).Split(' ', '\t', '\r', '\n')[0];
             string actual;
             await using (var fs = File.OpenRead(msi))
                 actual = Convert.ToHexString(await SHA256.HashDataAsync(fs));
@@ -118,12 +120,16 @@ public static class Updater
             var pid = int.Parse(args[2]);
             try { Process.GetProcessById(pid).WaitForExit(TimeSpan.FromMinutes(5)); } catch (ArgumentException) { /* already gone */ }
 
+            // The installer's own log must live next to the MSI in the temp folder: when it is pointed at the
+            // app data folder, Windows Installer fails with error 1622 (cannot open log file).
+            var msiLog = Path.Combine(Path.GetDirectoryName(msi)!, "install.log");
             var psi = new ProcessStartInfo("msiexec.exe") { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var a in new[] { "/i", msi, "/qn", "/norestart", "/l*v", Path.Combine(AppDataDir, "update-msi.log") })
+            foreach (var a in new[] { "/i", msi, "/qn", "/norestart", "/l*v", msiLog })
                 psi.ArgumentList.Add(a);
             using var p = Process.Start(psi)!;
             await p.WaitForExitAsync();
             Log($"installer finished with exit code {p.ExitCode}");
+            try { File.Copy(msiLog, Path.Combine(AppDataDir, "update-msi.log"), overwrite: true); } catch { }
             try { File.Delete(msi); } catch { }
             return p.ExitCode;
         }
