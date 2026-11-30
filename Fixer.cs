@@ -58,11 +58,26 @@ public static class Fixer
 
         bool Selected(StreamInfo s) => Languages.Matches(s.Language, langs) || Languages.Normalize(s.Language) == "und";
 
+        // Leftovers from an interrupted run (Ctrl-C mid-remux): ours are always named *.jfnorm-tmp.*
+        if (opt.Apply && opt.TempDir != "" && Directory.Exists(opt.TempDir))
+        {
+            var n = 0;
+            foreach (var f in Directory.EnumerateFiles(opt.TempDir, "*.jfnorm-tmp.*"))
+                try { File.Delete(f); n++; } catch { }
+            if (n > 0) Console.WriteLine($"Removed {n} leftover temp file(s) from {opt.TempDir}.");
+        }
+
         // Quick in-place edits first; slow remuxes wait for the second pass.
         var deferred = new List<ItemResult>();
         for (var pass = 1; pass <= 2; pass++)
         foreach (var item in pass == 1 ? report.Items : deferred)
         {
+            if (pass == 1 && opt.Apply && MapPath(item.Path, opt.PathMaps) is { } p0)
+            {
+                // A temp file next to the media would show up in Jellyfin as a duplicate.
+                var stale = Path.Combine(Path.GetDirectoryName(p0) ?? "", Path.GetFileNameWithoutExtension(p0) + ".jfnorm-tmp" + Path.GetExtension(p0));
+                if (File.Exists(stale)) { TryDelete(stale); Console.WriteLine($"Removed leftover temp file {stale}"); }
+            }
             if (!item.AudioMatch)
             {
                 var audioStreams = item.Streams.Where(s => s.Type == "Audio").ToList();
