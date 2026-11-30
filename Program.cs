@@ -11,7 +11,7 @@ Usage:
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
   jfnorm replace [--apply] [--limit N]     Re-download items that have no audio in a wanted language
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
-  jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force] [--set LANG --track N]   Find the language of untagged (und) tracks
+  jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force] [--set LANG --track N] [--explain]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
                [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
@@ -51,6 +51,8 @@ identify:
   --force          Check EVERY track of the selected items, not just untagged ones, and ignore saved
                    results. A track whose detected language differs from its tag is re-tagged
                    (identification is a best guess: use it with --item, and look at the dry run first).
+  --explain        Show how a speech result was reached: which audio track was listened to (as ffmpeg
+                   sees it) and what whisper heard in each clip. Ignores saved results. Use with --item.
   --set LANG       Skip detection and write this language (three-letter code) onto one track of the
                    one item chosen with --item, e.g. when you listened and know better than the tag.
                    --track N picks the audio track (1-based; optional when there is only one);
@@ -245,6 +247,7 @@ try
                 Cpu = opts.ContainsKey("cpu"),
                 ItemFilter = One("item", null, ""),
                 Force = opts.ContainsKey("force"),
+                Explain = opts.ContainsKey("explain"),
                 SetLanguage = One("set", null, ""),
                 SetSubtitle = opts.ContainsKey("subtitle"),
                 RemoveAudio = opts.ContainsKey("remove-audio") || cfg.RemoveAudio,

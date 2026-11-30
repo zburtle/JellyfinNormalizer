@@ -12,6 +12,8 @@ public class FixOptions
     public string ItemFilter { get; set; } = "";
     /// <summary>identify: check every track of the selected items (not just untagged ones) and ignore saved results.</summary>
     public bool Force { get; set; }
+    /// <summary>identify: print what whisper heard in each clip and which track was listened to (ignores saved results).</summary>
+    public bool Explain { get; set; }
     /// <summary>identify --set: the language to write by hand onto one track of the --item.</summary>
     public string SetLanguage { get; set; } = "";
     /// <summary>identify --set: 1-based track number (audio, or subtitle with --subtitle).</summary>

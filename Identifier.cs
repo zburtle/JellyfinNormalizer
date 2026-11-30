@@ -130,7 +130,8 @@ public static class Identifier
 
                 if (path == null || !File.Exists(path)) { missingFile = true; break; }
                 Console.WriteLine($"LISTEN {item.Name}: audio #{i + 1}...");
-                var heard = await speech.DetectAsync(path, i, opt.Force);
+                var heard = await speech.DetectAsync(path, i, opt.Force || opt.Explain);
+                if (opt.Explain) foreach (var line in speech.LastDetails) Console.WriteLine("       " + line);
                 if (heard != null) findings.Add(new Finding(item, audio[i], "audio", i, heard.Value.Language, $"speech, {heard.Value.Confidence:P0} sure"));
                 else unresolvedAudio++;
             }

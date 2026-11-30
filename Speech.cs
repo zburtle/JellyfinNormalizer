@@ -15,6 +15,9 @@ public sealed class SpeechDetector
     private readonly string _ffmpeg;
     private readonly WhisperTool _whisper;
 
+    /// <summary>What the last uncached detection heard, for --explain: the stream listened to and each clip's result.</summary>
+    public List<string> LastDetails { get; private set; } = new();
+
     public SpeechDetector(string ffmpeg, WhisperTool whisper)
     {
         _ffmpeg = ffmpeg;
@@ -29,6 +32,7 @@ public sealed class SpeechDetector
         if (!ignoreCache && ResultCache.TryGet(key, out var hit))
             return hit.Language == "" ? null : (hit.Language, hit.Confidence);
 
+        LastDetails = new();
         var result = await DetectUncachedAsync(path, audioOrdinal);
         ResultCache.Set(key, result == null ? new ResultCache.Entry("", 0) : new ResultCache.Entry(result.Value.Language, result.Value.Confidence));
         return result;
@@ -36,6 +40,9 @@ public sealed class SpeechDetector
 
     private async Task<(string Language, double Confidence)?> DetectUncachedAsync(string path, int audioOrdinal)
     {
+        var (_, info) = await Fixer.RunToolAsync(_ffmpeg, new[] { "-hide_banner", "-i", path });
+        var streamLines = Regex.Matches(info, @"^\s*Stream #0:\d+.*?: Audio:.*$", RegexOptions.Multiline).Select(m => m.Value.Trim()).ToList();
+        LastDetails.Add("listened to audio track #" + (audioOrdinal + 1) + ": " + (audioOrdinal < streamLines.Count ? streamLines[audioOrdinal] : "(not found by ffmpeg)"));
         var duration = await GetDurationAsync(_ffmpeg, path);
         double[] offsets =
             duration >= 180 ? new[] { duration * 0.2, duration * 0.5, duration * 0.8 }
@@ -56,7 +63,7 @@ public sealed class SpeechDetector
                     "-ss", offset.ToString("F1", CultureInfo.InvariantCulture), "-t", ClipSeconds.ToString(),
                     "-i", path, "-map", $"0:a:{audioOrdinal}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav,
                 });
-                if (rc != 0 || !File.Exists(wav) || new FileInfo(wav).Length < 16000 * 2 * 3) continue; // under ~3 seconds
+                if (rc != 0 || !File.Exists(wav) || new FileInfo(wav).Length < 16000 * 2 * 3) { LastDetails.Add($"clip at {offset:F0}s: no usable audio"); continue; } // under ~3 seconds
 
                 var (_, output) = await Fixer.RunToolAsync(_whisper.Exe, new[] { "-m", _whisper.Model, "-f", wav, "-dl" });
                 var m = Regex.Match(output, @"auto-detected language:\s*(\w+)\s*\(p\s*=\s*([0-9.]+)\)");
@@ -64,6 +71,7 @@ public sealed class SpeechDetector
                     double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var p))
                 {
                     var code = Languages.Normalize(m.Groups[1].Value);
+                    LastDetails.Add($"clip at {offset:F0}s of {duration:F0}s: {code} (p = {p:F2})");
                     if (Languages.IsThreeLetterCode(code)) clips.Add((code, p));
                 }
             }
