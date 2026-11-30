@@ -11,7 +11,7 @@ Usage:
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
   jfnorm replace [--apply] [--limit N]     Re-download items that have no audio in a wanted language
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
-  jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force]   Find the language of untagged (und) tracks
+  jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force] [--set LANG --track N]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
                [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
@@ -51,6 +51,10 @@ identify:
   --force          Check EVERY track of the selected items, not just untagged ones, and ignore saved
                    results. A track whose detected language differs from its tag is re-tagged
                    (identification is a best guess: use it with --item, and look at the dry run first).
+  --set LANG       Skip detection and write this language (three-letter code) onto one track of the
+                   one item chosen with --item, e.g. when you listened and know better than the tag.
+                   --track N picks the audio track (1-based; optional when there is only one);
+                   add --subtitle to number the subtitle tracks instead. Dry run unless --apply.
 
 replace:
   For items whose audio has no wanted language (untagged "und" items are left alone: run identify
@@ -241,6 +245,8 @@ try
                 Cpu = opts.ContainsKey("cpu"),
                 ItemFilter = One("item", null, ""),
                 Force = opts.ContainsKey("force"),
+                SetLanguage = One("set", null, ""),
+                SetSubtitle = opts.ContainsKey("subtitle"),
                 RemoveAudio = opts.ContainsKey("remove-audio") || cfg.RemoveAudio,
                 RemoveCommentary = opts.ContainsKey("remove-commentary") || cfg.RemoveCommentary,
                 RemoveHearingImpaired = opts.ContainsKey("remove-hi") || cfg.RemoveHearingImpaired,
@@ -253,8 +259,9 @@ try
                 if (eq <= 0) { Console.Error.WriteLine($"Bad --path-map '{m}', expected FROM=TO"); return 2; }
                 fo.PathMaps.Add((m[..eq], m[(eq + 1)..]));
             }
-            fo.Speech = cmd == "identify" && !opts.ContainsKey("no-speech"); // on by default
-            if (fo.Apply || cmd is "identify" or "convert")
+            int.TryParse(One("track", null, "0"), out var setTrack); fo.SetTrack = setTrack;
+            fo.Speech = cmd == "identify" && !opts.ContainsKey("no-speech") && fo.SetLanguage == ""; // on by default
+            if (fo.Apply || (cmd is "identify" && fo.SetLanguage == "") || cmd == "convert")
             {
                 // Make sure ffmpeg exists before touching anything; downloads it on first run.
                 var ff = await Tools.EnsureFFmpegAsync(fo.FFmpeg);

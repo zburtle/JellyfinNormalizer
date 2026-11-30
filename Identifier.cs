@@ -17,8 +17,72 @@ public static class Identifier
 
     private sealed record Finding(ItemResult Item, StreamInfo Stream, string Type, int Ordinal, string Language, string How);
 
+    private static List<ItemResult> Select(ScanReport report, string filter) =>
+        report.Items.Where(i => filter == "" ||
+            i.Id.Equals(filter, StringComparison.OrdinalIgnoreCase) ||
+            i.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+            (i.Path ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>--set LANG: write a language you know to be right onto one track of one item, no detection.</summary>
+    private static async Task<int> SetManuallyAsync(ScanReport report, JellyfinClient jf, FixOptions opt)
+    {
+        var lang = Languages.Normalize(opt.SetLanguage);
+        if (!Languages.IsThreeLetterCode(lang)) { Console.Error.WriteLine($"--set needs a three-letter language code (eng, deu...); '{opt.SetLanguage}' is not one."); return 2; }
+        if (opt.ItemFilter == "") { Console.Error.WriteLine("--set needs --item to say which item to change."); return 2; }
+
+        var matches = Select(report, opt.ItemFilter);
+        if (matches.Count == 0) { Console.Error.WriteLine($"No item in the report matches \"{opt.ItemFilter}\" (title, path or Jellyfin id)."); return 1; }
+        if (matches.Count > 1)
+        {
+            Console.Error.WriteLine($"{matches.Count} items match \"{opt.ItemFilter}\"; --set changes one item at a time. Narrow it down (a Jellyfin id works):");
+            foreach (var m in matches.Take(10)) Console.Error.WriteLine($"  {m.Name}  [{m.Id}]  {m.Path}");
+            return 2;
+        }
+
+        var item = matches[0];
+        var path = Fixer.MapPath(item.Path, opt.PathMaps);
+        if (path == null || !File.Exists(path)) { Console.Error.WriteLine($"File not found at {path ?? item.Path} (use --path-map?)"); return 1; }
+        if (!CanStoreLanguage(path)) { Console.Error.WriteLine($"{Path.GetExtension(path).ToLowerInvariant()} files cannot store track languages (convert it to MP4 or MKV first)."); return 1; }
+
+        var audio = item.Streams.Where(x => x.Type == "Audio" && !x.IsExternal).OrderBy(x => x.Index).ToList();
+        var subs = item.Streams.Where(x => x.Type == "Subtitle" && !x.IsExternal).OrderBy(x => x.Index).ToList();
+        var kind = opt.SetSubtitle ? "subtitle" : "audio";
+        var list = opt.SetSubtitle ? subs : audio;
+        if (list.Count == 0) { Console.Error.WriteLine($"{item.Name} has no embedded {kind} tracks."); return 1; }
+
+        var track = opt.SetTrack;
+        if (track == 0 && list.Count == 1) track = 1;
+        if (track < 1 || track > list.Count)
+        {
+            Console.Error.WriteLine(track == 0
+                ? $"{item.Name} has {list.Count} {kind} tracks; say which with --track N:"
+                : $"--track {track} is out of range; {item.Name} has {list.Count} {kind} track(s):");
+            for (var i = 0; i < list.Count; i++)
+                Console.Error.WriteLine($"  {i + 1}: {Languages.Normalize(list[i].Language)}  {list[i].Title ?? list[i].DisplayTitle}");
+            return 2;
+        }
+
+        var stream = list[track - 1];
+        if (Languages.Normalize(stream.Language) == lang) { Console.WriteLine($"{item.Name}: {kind} #{track} is already {lang}. Nothing to change."); return 0; }
+
+        var finding = new Finding(item, stream, kind, track - 1, lang, "set manually");
+        Console.WriteLine($"{(opt.Apply ? "TAG  " : "WOULD")} {item.Name}: {kind} #{track} {Languages.Normalize(stream.Language)} -> {lang}  (set manually)");
+        if (!opt.Apply) { Console.WriteLine("Dry run only. Re-run with --apply to write the tag."); return 0; }
+
+        var isMkv = path.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase);
+        var useMkvProp = isMkv && await Tools.RunsAsync(opt.MkvPropEdit, "--version");
+        opt.Force = true; // retagging a track that already has a (wrong) language is the whole point
+        if (!await WriteTagsAsync(path, audio, subs, new List<Finding> { finding }, useMkvProp, opt)) return 1;
+        try { await jf.RefreshItemAsync(item.Id); }
+        catch (Exception ex) { Console.WriteLine($"WARN  {item.Name}: tagged, but Jellyfin refresh failed: {ex.Message}"); }
+        Console.WriteLine("Done. Run 'scan' again to refresh the report.");
+        return 0;
+    }
+
     public static async Task<int> RunAsync(ScanReport report, JellyfinClient jf, FixOptions opt)
     {
+        if (opt.SetLanguage != "") return await SetManuallyAsync(report, jf, opt);
+
         var detector = new LanguageDetector { RandomSeed = 1 };
         detector.AddAllLanguages();
 
@@ -28,10 +92,7 @@ public static class Identifier
         int skippedFormat = 0, files = 0, tagged = 0, unresolvedAudio = 0, unresolvedSubs = 0, failed = 0, written = 0;
         bool? haveMkvProp = null;
 
-        var matching = report.Items.Where(i => opt.ItemFilter == "" ||
-            i.Id.Equals(opt.ItemFilter, StringComparison.OrdinalIgnoreCase) ||
-            i.Name.Contains(opt.ItemFilter, StringComparison.OrdinalIgnoreCase) ||
-            (i.Path ?? "").Contains(opt.ItemFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+        var matching = Select(report, opt.ItemFilter);
         if (opt.ItemFilter != "")
         {
             Console.WriteLine(matching.Count == 0

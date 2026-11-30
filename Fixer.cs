@@ -12,6 +12,11 @@ public class FixOptions
     public string ItemFilter { get; set; } = "";
     /// <summary>identify: check every track of the selected items (not just untagged ones) and ignore saved results.</summary>
     public bool Force { get; set; }
+    /// <summary>identify --set: the language to write by hand onto one track of the --item.</summary>
+    public string SetLanguage { get; set; } = "";
+    /// <summary>identify --set: 1-based track number (audio, or subtitle with --subtitle).</summary>
+    public int SetTrack { get; set; }
+    public bool SetSubtitle { get; set; }
     /// <summary>convert: force the CPU (x265) encoder instead of NVIDIA hardware encoding.</summary>
     public bool Cpu { get; set; }
     /// <summary>Remove commentary audio and subtitle tracks (any language).</summary>
