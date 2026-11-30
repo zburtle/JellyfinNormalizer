@@ -125,8 +125,16 @@ public static class Identifier
             {
                 if (!Und(audio[i])) continue;
                 var hint = FromTitle(audio[i]);
-                if (hint != null) { findings.Add(new Finding(item, audio[i], "audio", i, hint, $"title \"{audio[i].Title ?? audio[i].DisplayTitle}\"")); continue; }
-                if (speech == null) { unresolvedAudio++; continue; }
+                if (hint != null)
+                {
+                    if (opt.Explain) Console.WriteLine($"       audio #{i + 1}: language taken from the title \"{audio[i].Title ?? audio[i].DisplayTitle}\" ({hint}); not listened to");
+                    findings.Add(new Finding(item, audio[i], "audio", i, hint, $"title \"{audio[i].Title ?? audio[i].DisplayTitle}\"")); continue;
+                }
+                if (speech == null)
+                {
+                    if (opt.Explain) Console.WriteLine($"       audio #{i + 1}: speech detection is off or unavailable (--no-speech, or whisper could not be set up)");
+                    unresolvedAudio++; continue;
+                }
 
                 if (path == null || !File.Exists(path)) { missingFile = true; break; }
                 Console.WriteLine($"LISTEN {item.Name}: audio #{i + 1}...");
@@ -225,7 +233,9 @@ public static class Identifier
     private static string? FromTitle(StreamInfo s)
     {
         var langs = Languages.FindInText(s.Title);
-        if (langs.Count == 0) langs = Languages.FindInText(s.DisplayTitle);
+        // Jellyfin builds DisplayTitle from the language tag ("German - Dolby Digital+ - Stereo"), so for a track that
+        // already has a tag it only echoes that tag back. Use it only for untagged tracks, where it can add new information.
+        if (langs.Count == 0 && Languages.Normalize(s.Language) == "und") langs = Languages.FindInText(s.DisplayTitle);
         return langs.Count == 1 ? langs.First() : null;
     }
 
