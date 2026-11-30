@@ -28,11 +28,23 @@ public static class Identifier
         int skippedFormat = 0, files = 0, tagged = 0, unresolvedAudio = 0, unresolvedSubs = 0, failed = 0, written = 0;
         bool? haveMkvProp = null;
 
-        foreach (var item in report.Items)
+        var matching = report.Items.Where(i => opt.ItemFilter == "" ||
+            i.Id.Equals(opt.ItemFilter, StringComparison.OrdinalIgnoreCase) ||
+            i.Name.Contains(opt.ItemFilter, StringComparison.OrdinalIgnoreCase) ||
+            (i.Path ?? "").Contains(opt.ItemFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (opt.ItemFilter != "")
+        {
+            Console.WriteLine(matching.Count == 0
+                ? $"No item in the report matches \"{opt.ItemFilter}\" (matches the title, the path or the Jellyfin id)."
+                : $"{matching.Count} item(s) match \"{opt.ItemFilter}\"{(opt.Force ? ", checking every track and ignoring saved results" : "")}.");
+        }
+
+        foreach (var item in matching)
         {
             var audio = item.Streams.Where(s => s.Type == "Audio" && !s.IsExternal).OrderBy(s => s.Index).ToList();
             var subs = item.Streams.Where(s => s.Type == "Subtitle" && !s.IsExternal).OrderBy(s => s.Index).ToList();
-            bool Und(StreamInfo s) => Languages.Normalize(s.Language) == "und";
+            // Normally only untagged (und) tracks are looked at. --force looks at every track of the selected items.
+            bool Und(StreamInfo s) => opt.Force || Languages.Normalize(s.Language) == "und";
             if (!audio.Any(Und) && !subs.Any(Und)) continue;
 
             var path = Fixer.MapPath(item.Path, opt.PathMaps);
@@ -57,7 +69,7 @@ public static class Identifier
 
                 if (path == null || !File.Exists(path)) { missingFile = true; break; }
                 Console.WriteLine($"LISTEN {item.Name}: audio #{i + 1}...");
-                var heard = await speech.DetectAsync(path, i);
+                var heard = await speech.DetectAsync(path, i, opt.Force);
                 if (heard != null) findings.Add(new Finding(item, audio[i], "audio", i, heard.Value.Language, $"speech, {heard.Value.Confidence:P0} sure"));
                 else unresolvedAudio++;
             }
@@ -81,7 +93,7 @@ public static class Identifier
                     var uncached = new List<int>();
                     foreach (var i in needText)
                     {
-                        if (!ResultCache.TryGet(ResultCache.KeyFor("sub", path, i), out var cached)) { uncached.Add(i); continue; }
+                        if (opt.Force || !ResultCache.TryGet(ResultCache.KeyFor("sub", path, i), out var cached)) { uncached.Add(i); continue; }
                         if (cached.Language == "") unresolvedSubs++;
                         else findings.Add(new Finding(item, subs[i], "subtitle", i, cached.Language, $"subtitle text, {cached.Confidence:P0} sure"));
                     }
@@ -119,11 +131,13 @@ public static class Identifier
                 failed++;
                 continue;
             }
-            if (findings.Count == 0) continue;
+            // With --force, a track already tagged correctly needs no change.
+            findings.RemoveAll(f => Languages.Normalize(f.Stream.Language) == f.Language);
+            if (findings.Count == 0) { if (opt.ItemFilter != "") Console.WriteLine($"      {item.Name}: nothing to change."); continue; }
             files++;
             tagged += findings.Count;
             foreach (var f in findings)
-                Console.WriteLine($"{(opt.Apply ? "TAG  " : "WOULD")} {item.Name}: {f.Type} #{f.Ordinal + 1} und -> {f.Language}  ({f.How})");
+                Console.WriteLine($"{(opt.Apply ? "TAG  " : "WOULD")} {item.Name}: {f.Type} #{f.Ordinal + 1} {Languages.Normalize(f.Stream.Language)} -> {f.Language}  ({f.How})");
 
             if (!opt.Apply) continue;
             if (path == null || !File.Exists(path)) { Console.WriteLine($"FAIL  {item.Name}: file not found at {path ?? item.Path}"); failed++; continue; }
@@ -251,7 +265,7 @@ public static class Identifier
             foreach (var f in findings)
             {
                 var cur = (f.Type == "audio" ? actual.Audio : actual.Subs)[f.Ordinal];
-                if (cur != "und" && cur != f.Language) { problem = $"{f.Type} track {f.Ordinal + 1} is already tagged '{cur}' in the file"; break; }
+                if (!opt.Force && cur != "und" && cur != f.Language) { problem = $"{f.Type} track {f.Ordinal + 1} is already tagged '{cur}' in the file"; break; }
             }
         if (problem != null)
         {

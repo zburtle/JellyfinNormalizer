@@ -8,6 +8,10 @@ public class FixOptions
     public bool Apply { get; set; }
     public bool Subtitles { get; set; }
     public bool Backup { get; set; }
+    /// <summary>identify: only handle items whose title, path or Jellyfin id matches this text.</summary>
+    public string ItemFilter { get; set; } = "";
+    /// <summary>identify: check every track of the selected items (not just untagged ones) and ignore saved results.</summary>
+    public bool Force { get; set; }
     /// <summary>convert: force the CPU (x265) encoder instead of NVIDIA hardware encoding.</summary>
     public bool Cpu { get; set; }
     /// <summary>Remove commentary audio and subtitle tracks (any language).</summary>

@@ -11,7 +11,7 @@ Usage:
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
   jfnorm replace [--apply] [--limit N]     Re-download items that have no audio in a wanted language
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
-  jfnorm identify [--apply] [--backup] [--no-speech]   Find the language of untagged (und) tracks
+  jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
                [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
@@ -47,6 +47,10 @@ identify:
   Dry run unless --apply is given; --apply writes the language into the file
   (MKV in place with mkvpropedit, anything else with an ffmpeg stream-copy remux).
   Run 'scan' again afterwards.
+  --item TEXT      Only handle items whose title, path or Jellyfin id contains TEXT.
+  --force          Check EVERY track of the selected items, not just untagged ones, and ignore saved
+                   results. A track whose detected language differs from its tag is re-tagged
+                   (identification is a best guess: use it with --item, and look at the dry run first).
 
 replace:
   For items whose audio has no wanted language (untagged "und" items are left alone: run identify
@@ -235,6 +239,8 @@ try
                 FFmpeg = One("ffmpeg", null, Or(cfg.FFmpeg, "ffmpeg")),
                 Backup = opts.ContainsKey("backup") || cfg.Backup,
                 Cpu = opts.ContainsKey("cpu"),
+                ItemFilter = One("item", null, ""),
+                Force = opts.ContainsKey("force"),
                 RemoveAudio = opts.ContainsKey("remove-audio") || cfg.RemoveAudio,
                 RemoveCommentary = opts.ContainsKey("remove-commentary") || cfg.RemoveCommentary,
                 RemoveHearingImpaired = opts.ContainsKey("remove-hi") || cfg.RemoveHearingImpaired,

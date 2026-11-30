@@ -22,11 +22,11 @@ public sealed class SpeechDetector
     }
 
     /// <summary>Language (canonical three-letter code) and confidence, or null if unclear.</summary>
-    public async Task<(string Language, double Confidence)?> DetectAsync(string path, int audioOrdinal)
+    public async Task<(string Language, double Confidence)?> DetectAsync(string path, int audioOrdinal, bool ignoreCache = false)
     {
         // Results are cached per file version, so a dry run followed by --apply listens only once.
         var key = ResultCache.KeyFor("speech", path, audioOrdinal);
-        if (ResultCache.TryGet(key, out var hit))
+        if (!ignoreCache && ResultCache.TryGet(key, out var hit))
             return hit.Language == "" ? null : (hit.Language, hit.Confidence);
 
         var result = await DetectUncachedAsync(path, audioOrdinal);
