@@ -137,7 +137,16 @@ public static class Fixer
                 changes.Add($"default subtitle -> {Languages.Normalize(st.Language)}");
             }
 
-            if (changes.Count == 0) { already++; continue; }
+            if (changes.Count == 0)
+            {
+                // The scan counted this item as fixable, yet nothing needs changing here: say why instead of staying silent.
+                if (item.AudioMatch && !item.DefaultAudioOk)
+                    Console.WriteLine($"NOTE  {item.Name}: scan flagged the default audio, but the embedded tracks look right. Audio as Jellyfin saw it: " +
+                        string.Join(" | ", item.Streams.Where(s => s.Type == "Audio").Select(s =>
+                            $"#{s.Index} {Languages.Normalize(s.Language)}{(s.IsDefault ? " default" : "")}{(s.IsExternal ? " external" : "")}{(Tracks.IsCommentary(s) ? " commentary" : "")}")));
+                already++;
+                continue;
+            }
 
             var path = MapPath(item.Path, opt.PathMaps);
             if (path == null || !File.Exists(path))
