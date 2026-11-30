@@ -1,6 +1,8 @@
 using System.Text.Json;
 using JellyfinNormalizer;
 
+ConsoleGuard.DisableQuickEdit();
+
 const string Usage = """
 jfnorm - normalize the media in Jellyfin libraries (currently: audio/subtitle languages)
 
@@ -13,6 +15,7 @@ Usage:
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
   jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force] [--set LANG --track N] [--explain]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
+  (fix) --temp-dir <folder>   Write remuxes here first (use an SSD when media is on an HDD); quick in-place edits always run first
                [--remove-audio] [--remove-commentary] [--remove-hi] [--remove-subs | --remove-subs-if-none]
                [--path-map "/media=D:\Media" ...] [--backup]
                [--ffmpeg PATH] [--mkvpropedit PATH]
@@ -245,6 +248,7 @@ try
                 FFmpeg = One("ffmpeg", null, Or(cfg.FFmpeg, "ffmpeg")),
                 Backup = opts.ContainsKey("backup") || cfg.Backup,
                 Cpu = opts.ContainsKey("cpu"),
+                TempDir = One("temp-dir", null, ""),
                 ItemFilter = One("item", null, ""),
                 Force = opts.ContainsKey("force"),
                 Explain = opts.ContainsKey("explain"),

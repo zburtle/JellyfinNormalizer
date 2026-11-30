@@ -34,6 +34,8 @@ public class FixOptions
     public bool RemoveSubtitles { get; set; }
     /// <summary>Remove every embedded subtitle track when none of the item's subtitles are in a selected language.</summary>
     public bool RemoveSubsIfNoneSelected { get; set; }
+    /// <summary>Folder (ideally on an SSD) where remuxes are written first, so an HDD reads steadily instead of seeking between read and write.</summary>
+    public string TempDir { get; set; } = "";
     public string MkvPropEdit { get; set; } = "mkvpropedit";
     public string FFmpeg { get; set; } = "ffmpeg";
     public List<(string From, string To)> PathMaps { get; set; } = new();
@@ -56,7 +58,10 @@ public static class Fixer
 
         bool Selected(StreamInfo s) => Languages.Matches(s.Language, langs) || Languages.Normalize(s.Language) == "und";
 
-        foreach (var item in report.Items)
+        // Quick in-place edits first; slow remuxes wait for the second pass.
+        var deferred = new List<ItemResult>();
+        for (var pass = 1; pass <= 2; pass++)
+        foreach (var item in pass == 1 ? report.Items : deferred)
         {
             if (!item.AudioMatch)
             {
@@ -92,7 +97,7 @@ public static class Fixer
                     var hasRegular = allSubs.Any(o => o != h && !Tracks.IsHearingImpaired(o) && Languages.Normalize(o.Language) == lang);
                     if (Languages.Matches(h.Language, langs) && !hasRegular)
                     {
-                        Console.WriteLine($"KEEP  {item.Name}: hearing-impaired {lang} subtitle is the only {lang} subtitle");
+                        if (pass == 1) Console.WriteLine($"KEEP  {item.Name}: hearing-impaired {lang} subtitle is the only {lang} subtitle");
                         return true;
                     }
                     return false;
@@ -160,6 +165,7 @@ public static class Fixer
             haveMkvProp ??= isMkv ? await Tools.RunsAsync(opt.MkvPropEdit, "--version") : false;
             var useMkvProp = isMkv && !removal && haveMkvProp == true;
 
+            if (pass == 1 && !useMkvProp) { deferred.Add(item); continue; }
             Console.WriteLine($"{(opt.Apply ? "FIX  " : "WOULD")} {item.Name}: {string.Join("; ", changes)} [{(useMkvProp ? "mkvpropedit" : "ffmpeg remux")}]");
             if (!opt.Apply) { fixedCount++; continue; }
 
@@ -244,8 +250,15 @@ public static class Fixer
             order.Insert(0, t);
         }
 
-        var tmp = Path.Combine(Path.GetDirectoryName(path)!,
+        var sideTmp = Path.Combine(Path.GetDirectoryName(path)!,
             Path.GetFileNameWithoutExtension(path) + ".jfnorm-tmp" + Path.GetExtension(path));
+        var tmp = sideTmp;
+        if (opt.TempDir != "")
+        {
+            try { Directory.CreateDirectory(opt.TempDir); }
+            catch (Exception ex) { Console.WriteLine($"FAIL  {path}: cannot use temp folder {opt.TempDir}: {ex.Message}"); return false; }
+            tmp = Path.Combine(opt.TempDir, $"{Guid.NewGuid():N}.jfnorm-tmp" + Path.GetExtension(path));
+        }
 
         var args = new List<string> { "-nostdin", "-y", "-v", "error", "-i", path, "-ignore_unknown", "-map", "0:v?" };
         foreach (var n in order) { args.Add("-map"); args.Add($"0:a:{n}"); }
@@ -288,6 +301,16 @@ public static class Fixer
 
         try
         {
+            // Temp folder elsewhere: copy next to the original first (one steady pass), so the final swap is a rename
+            // and an interrupted copy can never damage the original.
+            if (tmp != sideTmp)
+            {
+                var len = new FileInfo(tmp).Length;
+                File.Copy(tmp, sideTmp, overwrite: true);
+                if (new FileInfo(sideTmp).Length != len) { TryDelete(sideTmp); TryDelete(tmp); Console.WriteLine($"FAIL  {path}: copy back from temp folder was incomplete; original left untouched."); return false; }
+                TryDelete(tmp);
+                tmp = sideTmp;
+            }
             if (opt.Backup)
             {
                 File.Move(path, path + ".orig", overwrite: true);
@@ -344,12 +367,14 @@ public static class Fixer
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            RedirectStandardInput = true, // never let a tool read (or wait on) the console's keyboard
             UseShellExecute = false,
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
         {
             using var p = Process.Start(psi)!;
+            p.StandardInput.Close();
             var stdout = p.StandardOutput.ReadToEndAsync();
             var stderr = p.StandardError.ReadToEndAsync();
             await p.WaitForExitAsync();
