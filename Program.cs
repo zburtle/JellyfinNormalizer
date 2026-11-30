@@ -9,6 +9,7 @@ Usage:
   jfnorm configure                 Interactive setup; saves settings for later runs
   jfnorm libraries [--url URL] [--key KEY]
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--report FILE]
+  jfnorm replace [--apply] [--limit N]     Re-download items that have no audio in a wanted language
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
   jfnorm identify [--apply] [--backup] [--no-speech]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
@@ -46,6 +47,18 @@ identify:
   Dry run unless --apply is given; --apply writes the language into the file
   (MKV in place with mkvpropedit, anything else with an ffmpeg stream-copy remux).
   Run 'scan' again afterwards.
+
+replace:
+  For items whose audio has no wanted language (untagged "und" items are left alone: run identify
+  first), asks Radarr/Sonarr to search the indexers and looks at the language each release is
+  labelled with (read from the release name, so only as reliable as the names). Dry run unless
+  --apply: it lists the release it would take. With --apply it DELETES the current file through
+  Radarr/Sonarr (their recycle-bin setting applies) and grabs that release. Single-episode
+  releases only (no season packs). If grabbing fails after the delete, it starts the normal
+  automatic search instead. Items not found in Radarr/Sonarr (matched by file name) are skipped.
+  --radarr-url/--radarr-key, --sonarr-url/--sonarr-key  (or env RADARR_URL, RADARR_API_KEY,
+                   SONARR_URL, SONARR_API_KEY, or 'configure')
+  --limit N        Handle at most N items; try a few first.
 
 convert:
   Converts every .avi in the scan report to .mp4 next to it. AVI cannot hold track languages or
@@ -143,6 +156,18 @@ try
 
     switch (cmd)
     {
+        case "replace":
+        {
+            if (!File.Exists(reportPath)) { Console.Error.WriteLine($"Report not found: {reportPath}. Run 'scan' first (it saves a report automatically)."); return 2; }
+            var rep = JsonSerializer.Deserialize<ScanReport>(await File.ReadAllTextAsync(reportPath))!;
+            int.TryParse(One("limit", null, "0"), out var limit);
+            var ro = new Replacer.Options(
+                One("radarr-url", "RADARR_URL", cfg.RadarrUrl), One("radarr-key", "RADARR_API_KEY", cfg.RadarrKey),
+                One("sonarr-url", "SONARR_URL", cfg.SonarrUrl), One("sonarr-key", "SONARR_API_KEY", cfg.SonarrKey),
+                opts.ContainsKey("apply"), limit);
+            return await Replacer.RunAsync(rep, jf, ro);
+        }
+
         case "libraries":
             foreach (var l in await jf.GetLibrariesAsync()) Console.WriteLine($"{l.Name}  [{l.CollectionType ?? "mixed"}]");
             return 0;

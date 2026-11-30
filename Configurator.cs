@@ -124,6 +124,13 @@ public static class Configurator
         }
         else cfg.PathMaps = new();
 
+        // Optional: Radarr/Sonarr, used by 'replace' to fetch a release with the right audio language.
+        Console.WriteLine("Radarr/Sonarr are optional (for 'replace'). Leave the URL blank to skip or clear.");
+        cfg.RadarrUrl = Ask("Radarr URL (e.g. http://localhost:7878)", cfg.RadarrUrl);
+        if (cfg.RadarrUrl != "") cfg.RadarrKey = AskSecret("Radarr API key (Settings > General)", cfg.RadarrKey); else cfg.RadarrKey = "";
+        cfg.SonarrUrl = Ask("Sonarr URL (e.g. http://localhost:8989)", cfg.SonarrUrl);
+        if (cfg.SonarrUrl != "") cfg.SonarrKey = AskSecret("Sonarr API key (Settings > General)", cfg.SonarrKey); else cfg.SonarrKey = "";
+
         // 6. Safety + tools
         cfg.Backup = AskYesNo("Keep a .orig backup of files that get rewritten by ffmpeg (strongly advised with removal)? (needs extra disk space)", cfg.Backup);
         Console.WriteLine("ffmpeg is downloaded automatically if missing; leave blank to use PATH/auto-download.");

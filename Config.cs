@@ -19,6 +19,10 @@ public class AppConfig
     public bool RemoveHearingImpaired { get; set; }
     public bool RemoveSubtitles { get; set; }
     public bool RemoveSubsIfNoneSelected { get; set; }
+    public string RadarrUrl { get; set; } = "";
+    public string RadarrKey { get; set; } = "";
+    public string SonarrUrl { get; set; } = "";
+    public string SonarrKey { get; set; } = "";
     public string FFmpeg { get; set; } = "";
     public string MkvPropEdit { get; set; } = "";
     /// <summary>Custom report file. Empty = automatic (saved under the app data reports folder).</summary>

@@ -7,6 +7,8 @@ languages and can fix the primary track and remove unwanted tracks.
 jfnorm configure      # interactive setup (URL, API key, languages, libraries, options)
 jfnorm scan           # check every item; the report is saved automatically
 jfnorm identify       # find the language of untagged (und) tracks; --apply writes the tags
+jfnorm convert        # AVI -> MP4 (H.265 on the NVIDIA GPU if possible, AAC); --apply, --backup, --cpu
+jfnorm replace        # items with no wanted-language audio: ask Radarr/Sonarr for a release in that language; --apply deletes + re-downloads, --limit N
 jfnorm identify --no-speech   # skip listening to untagged audio (on by default; local whisper.cpp, nothing uploaded)
 jfnorm fix            # dry run of the changes
 jfnorm fix --apply    # modify files (ffmpeg is downloaded automatically if missing)
