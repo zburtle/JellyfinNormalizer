@@ -10,7 +10,7 @@ Usage:
   jfnorm languages                 List known language codes and their alternative tags
   jfnorm configure                 Interactive setup; saves settings for later runs
   jfnorm libraries [--url URL] [--key KEY]
-  jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--paths] [--report FILE]
+  jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--require-subs] [--paths] [--report FILE]
   jfnorm replace [--apply] [--limit N]     Re-download items that have no audio in a wanted language
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
   jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force] [--set LANG --track N] [--explain]   Find the language of untagged (und) tracks
@@ -30,6 +30,7 @@ scan:
   --lang CODE      Wanted language as a three-letter code (eng, jpn...). Repeat or comma-separate;
                    order is priority for choosing the primary track.
   --library NAME   Library to scan. Repeat for several. Default: all libraries.
+  --require-subs   (scan) Also flag items that have no subtitles at all (not only ones lacking the wanted language)
   --paths          (scan) Show each failing item's full file path
   --ignore-und     Ignore tracks with no language tag ("und") entirely: they are not counted
                    as matches and never reported as problems. A file with only untagged
@@ -206,13 +207,14 @@ try
 
             var ignoreUnd = opts.ContainsKey("ignore-und") || cfg.IgnoreUndefined;
             var showPaths = opts.ContainsKey("paths");
+            var requireSubs = opts.ContainsKey("require-subs");
             var report = new ScanReport { Languages = langs, IgnoreUndefined = ignoreUnd };
             foreach (var lib in libs)
             {
                 Console.WriteLine($"Scanning {lib.Name}...");
                 await foreach (var item in jf.GetItemsAsync(lib))
                 {
-                    var r = Scanner.Evaluate(item, lib.Name, langs, ignoreUnd);
+                    var r = Scanner.Evaluate(item, lib.Name, langs, ignoreUnd, requireSubs);
                     report.Items.Add(r);
                     if (!r.Passed)
                     {
@@ -234,6 +236,8 @@ try
             var fixable = report.Items.Count(i => i.AudioMatch && !i.DefaultAudioOk);
             Console.WriteLine();
             Console.WriteLine($"Scanned {report.Items.Count} items: {report.Items.Count - failed} passed, {failed} failed.");
+            var noSubs = report.Items.Count(i => !i.SubtitleMatch);
+            if (requireSubs) Console.WriteLine($"{noSubs} item(s) have no subtitle in {string.Join("/", langs)} ({report.Items.Count(i => !i.HasSubtitles)} have no subtitles at all).");
             Console.WriteLine($"{fixable} item(s) have a wanted audio track that is not the default (fixable with 'fix').");
             Console.WriteLine($"Report saved: {Path.GetFullPath(archived ?? reportPath)}");
             if (archived != null) Console.WriteLine($"'fix' will use it automatically (latest: {reportPath}).");

@@ -50,7 +50,7 @@ public class ScanReport
 
 public static class Scanner
 {
-    public static ItemResult Evaluate(MediaItem item, string library, IReadOnlyList<string> languages, bool ignoreUndefined = false)
+    public static ItemResult Evaluate(MediaItem item, string library, IReadOnlyList<string> languages, bool ignoreUndefined = false, bool requireSubtitles = false)
     {
         var allAudio = item.Streams.Where(s => s.Type == "Audio").ToList();
         // With ignoreUndefined, tracks tagged "und" (no language) are left out of the checks entirely:
@@ -79,7 +79,9 @@ public static class Scanner
         else if (!r.AudioMatch)
             r.Problems.Add("no audio track in selected language (has: " + Describe(audio) + ")");
 
-        if (r.HasSubtitles && !r.SubtitleMatch)
+        if (requireSubtitles && !r.HasSubtitles)
+            r.Problems.Add("no subtitles");
+        else if (r.HasSubtitles && !r.SubtitleMatch)
             r.Problems.Add("subtitles present but none in selected language (has: " + Describe(subs) + ")");
 
         if (r.AudioMatch)
