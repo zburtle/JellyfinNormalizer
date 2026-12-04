@@ -13,6 +13,7 @@ Usage:
   jfnorm scan  --lang eng [--lang jpn ...] [--library NAME ...] [--ignore-und] [--require-subs] [--paths] [--report FILE]
   jfnorm replace [--apply] [--limit N]     Re-download items that have no audio in a wanted language
   jfnorm convert [--apply] [--backup] [--cpu]     Convert AVI files to MP4 (H.265 + AAC)
+  jfnorm convert-hi [--apply] [--item TEXT]       Write regular .srt subtitles from hearing-impaired (SDH/CC) ones
   jfnorm identify [--apply] [--backup] [--no-speech] [--item TEXT] [--force] [--set LANG --track N] [--explain]   Find the language of untagged (und) tracks
   jfnorm fix   [--report FILE] [--apply] [--subtitles]
   (fix) --temp-dir <folder>   Write remuxes here first (use an SSD when media is on an HDD); quick in-place edits always run first
@@ -247,6 +248,7 @@ try
         case "fix":
         case "identify":
         case "convert":
+        case "convert-hi":
         {
             if (!File.Exists(reportPath)) { Console.Error.WriteLine($"Report not found: {reportPath}. Run 'scan' first (it saves a report automatically)."); return 2; }
             var report = JsonSerializer.Deserialize<ScanReport>(await File.ReadAllTextAsync(reportPath))!;
@@ -285,7 +287,7 @@ try
                 if (ff != null) fo.FFmpeg = ff;
                 else Console.Error.WriteLine("Continuing without ffmpeg: only MKV files with mkvpropedit can be fixed.");
             }
-            if (fo.Apply && cmd != "convert")
+            if (fo.Apply && cmd is "fix" or "identify")
             {
                 // mkvpropedit makes MKV changes instant; fetched automatically on Windows, otherwise ffmpeg is used.
                 var mp = await Tools.EnsureMkvPropEditAsync(fo.MkvPropEdit);
@@ -301,6 +303,7 @@ try
             {
                 "identify" => await Identifier.RunAsync(report, jf, fo),
                 "convert" => await Converter.RunAsync(report, jf, fo),
+                "convert-hi" => await HiConverter.RunAsync(report, jf, fo),
                 _ => await Fixer.RunAsync(report, jf, fo),
             };
         }
